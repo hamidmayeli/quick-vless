@@ -1,14 +1,43 @@
 import type { UsageRecord } from '@/types'
 import { parseDateTimeLocal as parseTimeZoneDateTime } from '@/settings/timezone'
 
-export const CHART_COLORS = [
-  '#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4',
-  '#ec4899', '#84cc16', '#6366f1', '#f97316', '#be123c', '#d946ef',
-  '#eab308', '#3b0764', '#064e3b', '#7f1d1d', '#0284c7', '#14b8a6',
-  '#15803d', '#b45309', '#6d28d9', '#0f766e', '#a21caf', '#4d7c0f',
-  '#1e40af', '#c2410c', '#047857', '#854d0e', '#5b21b6', '#9f1239',
-  '#334155',
-];
+/** Categorical slots defined in index.css (validated for CVD separation in both themes). */
+export const SERIES_SLOTS = 8
+
+/** Color for the series at a fixed slot index; anything past the last slot folds into neutral "other". */
+export function seriesColor(slot: number) {
+  return slot >= 0 && slot < SERIES_SLOTS ? `var(--series-${slot + 1})` : 'var(--series-other)'
+}
+
+/** Ordinal ramp for week-over-week bars: index 0 (current week) is the strongest step. */
+export function weekColor(weeksAgo: number) {
+  return `var(--week-${Math.min(weeksAgo, 5)})`
+}
+
+/**
+ * Assigns each user a stable color slot by all-time usage, so the heaviest users get distinct hues
+ * and a user keeps the same color on every chart regardless of period or selection.
+ */
+export function buildUserColors(summaries: { userId: string; name: string; totalBytes: number }[]) {
+  const ranked = [...summaries].sort((a, b) => b.totalBytes - a.totalBytes || a.name.localeCompare(b.name))
+  return new Map(ranked.map((summary, index) => [summary.userId, { color: seriesColor(index), slotted: index < SERIES_SLOTS }]))
+}
+
+export const AXIS_TICK = { fill: 'var(--text-faint)', fontSize: 11 }
+
+export const TOOLTIP_PROPS = {
+  contentStyle: {
+    background: 'var(--surface)',
+    border: '1px solid var(--border)',
+    borderRadius: 12,
+    boxShadow: 'var(--shadow-md)',
+    color: 'var(--text)',
+    fontSize: 12.5,
+    padding: '8px 12px',
+  },
+  labelStyle: { color: 'var(--text-subtle)', fontWeight: 600, marginBottom: 4 },
+  itemStyle: { color: 'var(--text)', padding: '1px 0' },
+} as const
 
 export const BYTES_PER_GB = 1_073_741_824
 export type UsageGrouping = 'none' | 'hourly' | 'daily'

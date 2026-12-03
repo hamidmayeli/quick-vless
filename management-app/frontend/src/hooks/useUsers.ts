@@ -25,26 +25,38 @@ export function useUsers() {
 
   const create = useCallback(async (data: Omit<User, 'id'>) => {
     setLoading(true)
-    await usersApi.create(data)
-    await load()
+    try {
+      await usersApi.create(data)
+    } finally {
+      await load()
+    }
   }, [load])
 
   const update = useCallback(async (id: string, data: Partial<User>) => {
     setLoading(true)
-    await usersApi.update(id, data)
-    await load()
+    try {
+      await usersApi.update(id, data)
+    } finally {
+      await load()
+    }
   }, [load])
 
   const remove = useCallback(async (id: string) => {
     setLoading(true)
-    await usersApi.remove(id)
-    await load()
+    try {
+      await usersApi.remove(id)
+    } finally {
+      await load()
+    }
   }, [load])
 
   const toggle = useCallback(async (user: User) => {
     setLoading(true)
-    await usersApi.update(user.id, { enabled: !user.enabled })
-    await load()
+    try {
+      await usersApi.update(user.id, { enabled: !user.enabled })
+    } finally {
+      await load()
+    }
   }, [load])
 
   return { users, loading, error, create, update, remove, toggle, reload: load }

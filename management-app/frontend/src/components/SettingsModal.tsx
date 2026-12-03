@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { getStoredTimeZone, setStoredTimeZone, TIMEZONE_OPTIONS, type TimeZoneSetting } from '@/settings/timezone'
 import { getThemePreference, setThemePreference, type ThemePreference } from '@/settings/theme'
 import { settingsApi } from '@/services/api'
+import { Icon } from './Icon'
+import ui from '@/styles/ui.module.css'
 import styles from './SettingsModal.module.css'
 
 interface SettingsModalProps {
@@ -61,64 +63,68 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
   }, [onClose])
 
   return (
-    <div className={styles.overlay} onClick={onClose} role="presentation">
+    <div className={ui.overlay} onClick={onClose} role="presentation">
       <div
-        className={styles.dialog}
+        className={`${ui.modal} ${ui.modalSm}`}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-dialog-title"
       >
-        <div className={styles.header}>
-          <h3 id="settings-dialog-title" className={styles.title}>Settings</h3>
-          <button type="button" className={styles.closeBtn} onClick={onClose} aria-label="Close settings">
-            ×
+        <div className={ui.modalHeader}>
+          <div>
+            <h3 id="settings-dialog-title" className={ui.modalTitle}>Settings</h3>
+            <p className={ui.cardSubtitle}>Preferences for this device{isSuperAdmin ? ' and server-wide options' : ''}.</p>
+          </div>
+          <button type="button" className={ui.iconBtn} onClick={onClose} aria-label="Close settings">
+            <Icon name="x" />
           </button>
         </div>
 
-        <div className={styles.body}>
-          <div className={styles.section}>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Appearance</span>
-              <span className={styles.fieldDescription}>Choose a theme or follow your device setting.</span>
-              <select
-                className={styles.select}
-                value={theme}
-                onChange={(event) => {
-                  const preference = event.target.value as ThemePreference
-                  setTheme(preference)
-                }}
-              >
-                <option value="system">System</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </label>
-          </div>
-          <div className={styles.section}>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Time zone</span>
-              <span className={styles.fieldDescription}>Choose the time zone used for usage reports and date filters.</span>
-              <select
-                className={styles.select}
-                value={timeZone}
-                onChange={(event) => setTimeZone(event.target.value as TimeZoneSetting)}
-              >
-                {TIMEZONE_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+        <div className={ui.modalBody}>
+          <label className={styles.setting}>
+            <span className={styles.settingIcon} aria-hidden="true"><Icon name="sun" size={16} /></span>
+            <span className={styles.settingText}>
+              <span className={styles.settingLabel}>Appearance</span>
+              <span className={ui.fieldHint}>Choose a theme or follow your device setting.</span>
+            </span>
+            <select
+              className={`${ui.select} ${styles.settingControl}`}
+              value={theme}
+              onChange={(event) => setTheme(event.target.value as ThemePreference)}
+            >
+              <option value="system">System</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+
+          <label className={styles.setting}>
+            <span className={styles.settingIcon} aria-hidden="true"><Icon name="clock" size={16} /></span>
+            <span className={styles.settingText}>
+              <span className={styles.settingLabel}>Time zone</span>
+              <span className={ui.fieldHint}>Choose the time zone used for usage reports and date filters.</span>
+            </span>
+            <select
+              className={`${ui.select} ${styles.settingControl}`}
+              value={timeZone}
+              onChange={(event) => setTimeZone(event.target.value as TimeZoneSetting)}
+            >
+              {TIMEZONE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
           {isSuperAdmin && (
-            <div className={styles.section}>
-              <label className={styles.field}>
-                <span className={styles.fieldLabel}>Domain override</span>
-                <span className={styles.fieldDescription}>Config links will use this host. Leave blank to use the current domain.</span>
+            <div className={styles.serverSection}>
+              <span className={styles.sectionLabel}>Server</span>
+              <label className={ui.field}>
+                Domain override
                 <input
-                  className={styles.input}
+                  className={ui.input}
                   type="text"
                   inputMode="url"
                   autoComplete="url"
@@ -127,16 +133,23 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
                   disabled={!domainLoaded || applyingChanges}
                   onChange={(event) => { setDomainOverride(event.target.value); setDomainError(null) }}
                 />
+                <span className={ui.fieldHint}>Config links will use this host. Leave blank to use the current domain.</span>
               </label>
-              {domainError && <p className={styles.error} role="alert">{domainError}</p>}
+              {domainError && (
+                <p className={ui.alertError} role="alert">
+                  <Icon name="alertCircle" size={16} />
+                  <span className={ui.alertBody}>{domainError}</span>
+                </p>
+              )}
             </div>
           )}
         </div>
 
-        <div className={styles.footer}>
+        <div className={ui.modalFooter}>
+          <button type="button" className={ui.btn} onClick={onClose}>Cancel</button>
           <button
             type="button"
-            className={styles.doneBtn}
+            className={ui.btnPrimary}
             onClick={() => void applyChanges()}
             disabled={applyingChanges || (isSuperAdmin && !domainLoaded)}
           >

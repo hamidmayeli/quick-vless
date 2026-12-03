@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { Layout } from '@/components/Layout'
 import { ProtectedRoute } from '@/components/ProtectedRoute'
 import { PwaUpdatePrompt } from '@/components/PwaUpdatePrompt'
+import ui from '@/styles/ui.module.css'
 
 const PRELOAD_RECOVERY_KEY = 'vite-preload-recovery-attempted'
 
@@ -53,9 +54,9 @@ class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, RouteErrorBo
   render() {
     if (this.state.hasError) {
       return (
-        <main role="alert">
+        <main role="alert" className={ui.empty} style={{ margin: '4rem auto', maxWidth: '28rem' }}>
           <p>Unable to load this page. Check your connection and try again.</p>
-          <button type="button" onClick={() => {
+          <button type="button" className={ui.btnPrimary} onClick={() => {
             clearPreloadRecoveryAttempt()
             window.location.reload()
           }}>
@@ -98,7 +99,7 @@ export function App() {
       <BrowserRouter>
         <PwaUpdatePrompt />
         <RouteErrorBoundary>
-          <Suspense fallback={<p role="status">Loading page...</p>}>
+          <Suspense fallback={<p className={ui.state} role="status"><span className={ui.spinner} />Loading page...</p>}>
             <Routes>
               <Route
                 path="/login"

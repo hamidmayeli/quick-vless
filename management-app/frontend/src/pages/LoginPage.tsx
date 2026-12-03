@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Icon } from '@/components/Icon'
+import ui from '@/styles/ui.module.css'
 import styles from './LoginPage.module.css'
 
 interface LoginPageProps {
@@ -30,32 +32,46 @@ export function LoginPage({ onLogin }: LoginPageProps) {
   return (
     <div className={styles.page}>
       <form className={styles.card} onSubmit={handleSubmit}>
-        <h1 className={styles.title}>Easy Xray</h1>
-        <p className={styles.subtitle}>Sign in to manage your users</p>
-        <p className={styles.hint}>First time signing in? Use the username you were given and choose your password.</p>
-        {error && <p className={styles.error}>{error}</p>}
-        <label className={styles.label}>
+        <div className={styles.logo} aria-hidden="true"><Icon name="zap" size={24} /></div>
+        <div className={styles.heading}>
+          <h1 className={styles.title}>Easy Xray</h1>
+          <p className={styles.subtitle}>Sign in to manage your users</p>
+        </div>
+        <p className={ui.alertInfo}>
+          <Icon name="info" size={16} />
+          <span className={ui.alertBody}>First time signing in? Use the username you were given and choose your password.</span>
+        </p>
+        {error && (
+          <p className={ui.alertError} role="alert">
+            <Icon name="alertCircle" size={16} />
+            <span className={ui.alertBody}>{error}</span>
+          </p>
+        )}
+        <label className={ui.field}>
           Username
           <input
-            className={styles.input}
+            className={ui.input}
             type="text"
+            autoComplete="username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             autoFocus
             required
           />
         </label>
-        <label className={styles.label}>
+        <label className={ui.field}>
           Password
           <input
-            className={styles.input}
+            className={ui.input}
             type="password"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
           />
         </label>
-        <button className={styles.submit} type="submit" disabled={loading}>
+        <button className={`${ui.btnPrimary} ${styles.submit}`} type="submit" disabled={loading}>
+          {loading && <span className={ui.spinner} aria-hidden="true" />}
           {loading ? 'Signing in…' : 'Sign in'}
         </button>
       </form>

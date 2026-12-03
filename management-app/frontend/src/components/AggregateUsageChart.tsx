@@ -1,11 +1,18 @@
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Brush, Legend } from 'recharts'
+import { ComposedChart, Area, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Brush, Legend } from 'recharts'
 import type { UsageRecord, User } from '@/types'
-import { buildUsageData, BYTES_PER_GB, CHART_COLORS, formatBytes, type UsageGrouping } from './usageData'
+import { AXIS_TICK, buildUsageData, formatBytes, seriesColor, TOOLTIP_PROPS, type UsageGrouping } from './usageData'
+import ui from '@/styles/ui.module.css'
 import styles from '../pages/UsagePage.module.css'
 
-interface AggregateUsageChartProps { records: UsageRecord[]; users: User[]; isSuperAdmin: boolean; grouping: UsageGrouping; timeZone?: string; onGroupingChange: (grouping: UsageGrouping) => void }
+interface AggregateUsageChartProps { records: UsageRecord[]; users: User[]; isSuperAdmin: boolean; grouping: UsageGrouping; timeZone?: string }
 
-export function AggregateUsageChart({ records, users, isSuperAdmin, grouping, timeZone, onGroupingChange }: AggregateUsageChartProps) {
+const GROUPING_LABEL: Record<UsageGrouping, string> = {
+  none: 'Every sample',
+  hourly: 'Traffic per hour',
+  daily: 'Traffic per day',
+}
+
+export function AggregateUsageChart({ records, users, isSuperAdmin, grouping, timeZone }: AggregateUsageChartProps) {
   const usageData = buildUsageData(records, grouping, timeZone)
   const ownerByUserId = new Map(users.map((user) => [user.id, user.created_by ?? 'Unknown admin']))
   const adminSeries = isSuperAdmin
@@ -28,53 +35,63 @@ export function AggregateUsageChart({ records, users, isSuperAdmin, grouping, ti
       ...Object.fromEntries(adminSeries.map(({ key }) => [key, Number(adminPoint?.[key] ?? 0)])),
     }
   })
+  const totalBytes = records.reduce((acc, rec) => acc + rec.total, 0)
 
   return (
-  <section className={styles.chartWrap}>
-    <h3 className={styles.chartTitle}>All users usage {(records.reduce((acc, rec) => acc + rec.total, 0) / BYTES_PER_GB).toFixed(2)} GB</h3>
-
-    <div className={styles.userFilters}>
-      {(['none', 'hourly', 'daily'] as const).map((option) => (
-        <label key={option} className={styles.filterOption}>
-          <input
-            type="radio"
-            name="usage-grouping"
-            value={option}
-            checked={grouping === option}
-            onChange={() => onGroupingChange(option)}
+    <section className={`${ui.card} ${styles.chartCard}`}>
+      <div className={ui.cardHeader}>
+        <div>
+          <h3 className={ui.cardTitle}>All users</h3>
+          <p className={ui.cardSubtitle}>{GROUPING_LABEL[grouping]} · {formatBytes(totalBytes)} in this period</p>
+        </div>
+      </div>
+      {usageData.length === 0 ? <p className={styles.empty}>No usage data available</p> : (
+        <ResponsiveContainer width="100%" height={300}>
+          <ComposedChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+            <defs>
+              <linearGradient id="usage-all-fill" x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.32} />
+                <stop offset="100%" stopColor="var(--accent)" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="3 4" stroke="var(--border)" vertical={false} />
+            <XAxis dataKey="label" tick={AXIS_TICK} tickLine={false} axisLine={{ stroke: 'var(--border)' }} minTickGap={24} />
+            <YAxis tick={AXIS_TICK} tickFormatter={formatBytes} width={68} tickLine={false} axisLine={false} />
+            <Tooltip
+              {...TOOLTIP_PROPS}
+              cursor={{ stroke: 'var(--border-strong)' }}
+              formatter={(value, name) => [
+                formatBytes(Number(value)),
+                adminSeries.find((series) => series.owner === name)?.owner ?? 'All users',
+              ]} />
+            {adminSeries.length > 0 && <Legend verticalAlign="top" align="right" height={32} iconType="plainline" wrapperStyle={{ fontSize: 12, color: 'var(--text-muted)' }} />}
+            <Area
+              type="monotone"
+              dataKey="all"
+              name="All users"
+              stroke="var(--accent)"
+              strokeWidth={2}
+              fill="url(#usage-all-fill)"
+              dot={false}
+              activeDot={{ r: 5, stroke: 'var(--surface)', strokeWidth: 2 }}
             />
-          {option === 'none' ? 'No grouping' : option[0].toUpperCase() + option.slice(1)}
-        </label>))}
-    </div>
-    {usageData.length === 0 ? <p className={styles.empty}>No usage data available</p> :
-    <ResponsiveContainer width="100%" height={280}>
-      <LineChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-        <XAxis dataKey="label" tick={{ fill: 'var(--text-subtle)', fontSize: 11 }} />
-        <YAxis tick={{ fill: 'var(--text-subtle)', fontSize: 12 }} tickFormatter={formatBytes} width={64} />
-        <Tooltip
-          contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)' }}
-          formatter={(value, name) => [
-            formatBytes(Number(value)),
-            adminSeries.find((series) => series.owner === name)?.owner ?? 'All users',
-          ]} />
-        <Legend />
-        <Line type="monotone" dataKey="all" name="All users" stroke="var(--accent)" strokeWidth={2} dot={false} />
-        {adminSeries.map(({ key, owner }, index) => (
-          <Line
-            key={key}
-            type="monotone"
-            dataKey={key}
-            name={owner}
-            stroke={CHART_COLORS[index % CHART_COLORS.length]}
-            strokeWidth={2}
-            strokeDasharray="6 3"
-            dot={false}
-          />
-        ))}
-        <Brush dataKey="label" height={24} stroke="var(--accent)" travellerWidth={10} />
-      </LineChart>
-    </ResponsiveContainer>}
-  </section>
+            {adminSeries.map(({ key, owner }, index) => (
+              <Line
+                key={key}
+                type="monotone"
+                dataKey={key}
+                name={owner}
+                stroke={seriesColor(index)}
+                strokeWidth={2}
+                strokeDasharray="6 4"
+                dot={false}
+                activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }}
+              />
+            ))}
+            <Brush dataKey="label" height={26} stroke="var(--border-strong)" fill="var(--surface-alt)" travellerWidth={10} />
+          </ComposedChart>
+        </ResponsiveContainer>
+      )}
+    </section>
   )
 }

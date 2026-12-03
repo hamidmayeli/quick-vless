@@ -2,94 +2,100 @@
   box-sizing: border-box;
 }
 
+/*
+ * Design tokens. Every token is written once with light-dark(), so the active
+ * color-scheme picks the value: dark by default, light from the OS preference
+ * when no theme is stored, and the stored theme (data-theme) wins both ways.
+ */
 :root {
   color-scheme: dark;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: 'Inter', 'InterVariable', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-feature-settings: 'cv11', 'ss01';
   font-synthesis: none;
+  line-height: 1.5;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --app-bg: #0f0f23;
-  --surface: #1a1a2e;
-  --surface-alt: #131326;
-  --surface-raised: #252545;
-  --border: #2a2a4a;
-  --border-subtle: #1e1e38;
-  --border-strong: #3a3a5a;
-  --text: #e8e8f0;
-  --text-strong: #f2f2ff;
-  --text-soft: #c0c0e0;
-  --text-muted: #a0a0c0;
-  --text-subtle: #8080a0;
-  --text-faint: #6060a0;
-  --accent: #7c7cff;
-  --accent-surface: #7c7cff22;
+  -moz-osx-font-smoothing: grayscale;
+
+  --app-bg: light-dark(#f2f6f9, #07111c);
+  --app-glow: light-dark(rgba(34, 211, 238, 0.14), rgba(34, 211, 238, 0.08));
+  --nav-bg: light-dark(rgba(255, 255, 255, 0.74), rgba(9, 21, 35, 0.74));
+  --surface: light-dark(#ffffff, #0d1a29);
+  --surface-alt: light-dark(#f6f9fb, #0b1724);
+  --surface-raised: light-dark(#e9f0f5, #13243a);
+  --surface-overlay: light-dark(rgba(6, 18, 29, 0.42), rgba(2, 7, 13, 0.72));
+  --border: light-dark(#dfe7ee, #1a2c41);
+  --border-subtle: light-dark(#ebf1f5, #132236);
+  --border-strong: light-dark(#c8d4de, #2a4058);
+  --text: light-dark(#13212e, #dbe7f2);
+  --text-strong: light-dark(#06121d, #f2f8fd);
+  --text-soft: light-dark(#2c3d4d, #bccddd);
+  --text-muted: light-dark(#405366, #93a8bd);
+  --text-subtle: light-dark(#56697c, #7e93a8);
+  --text-faint: light-dark(#637688, #6c8196);
+
+  --accent: light-dark(#0e7490, #22d3ee);
+  --accent-solid: light-dark(#0e7490, #0a7f9c);
+  --accent-solid-hover: light-dark(#0c6179, #0b91b2);
+  --accent-surface: light-dark(rgba(14, 116, 144, 0.1), rgba(34, 211, 238, 0.13));
   --accent-contrast: #ffffff;
-  --success: #00ff88;
-  --success-surface: #00ff8814;
-  --warning: #ffc46b;
-  --warning-surface: #ffb34722;
-  --danger: #ff8080;
-  --danger-surface: #ff4a4a22;
+  --logo-gradient: linear-gradient(135deg, #22d3ee, #2563eb);
+  --success: light-dark(#047857, #34d399);
+  --success-surface: light-dark(rgba(4, 120, 87, 0.09), rgba(52, 211, 153, 0.12));
+  --warning: light-dark(#a15c07, #fbbf24);
+  --warning-surface: light-dark(rgba(217, 119, 6, 0.11), rgba(251, 191, 36, 0.12));
+  --danger: light-dark(#c2261c, #f87171);
+  --danger-solid: light-dark(#c2261c, #dc3b3b);
+  --danger-surface: light-dark(rgba(194, 38, 28, 0.08), rgba(248, 113, 113, 0.12));
+
+  /* Chart categorical slots: fixed order, validated for CVD separation per mode. */
+  --series-1: light-dark(#257de0, #338ced);
+  --series-2: light-dark(#f47230, #e76624);
+  --series-3: light-dark(#00b894, #00a888);
+  --series-4: light-dark(#f2a600, #d28e05);
+  --series-5: light-dark(#ee7fac, #e24d8b);
+  --series-6: light-dark(#008a17, #0aac23);
+  --series-7: light-dark(#6a4ce2, #9887ef);
+  --series-8: light-dark(#ec4647, #eb6263);
+  --series-other: light-dark(#9aa1ad, #5d6575);
+  /* Ordinal blue ramp for week-over-week: current week is the strongest step. */
+  --week-0: light-dark(#1757ac, #6aabf1);
+  --week-1: light-dark(#2370cd, #338ced);
+  --week-2: light-dark(#519ced, #2370cd);
+  --week-3: light-dark(#84b9f3, #1b64be);
+  --week-4: light-dark(#b6d5f8, #1757ac);
+  --week-5: light-dark(#cce3fd, #0f4a96);
+
+  --radius-sm: 10px;
+  --radius: 16px;
+  --radius-lg: 22px;
+  --shadow-sm: light-dark(0 2px 10px -4px rgba(10, 40, 70, 0.12), 0 2px 12px -4px rgba(0, 0, 0, 0.5));
+  --shadow-md: light-dark(0 8px 24px -8px rgba(10, 40, 70, 0.18), 0 10px 28px -10px rgba(0, 0, 0, 0.6));
+  --shadow-lg: light-dark(0 30px 60px -20px rgba(10, 40, 70, 0.3), 0 30px 60px -20px rgba(0, 0, 0, 0.8));
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 32%, transparent);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-:root[data-theme='light'] {
-  color-scheme: light;
-  --app-bg: #f4f6fa;
-  --surface: #ffffff;
-  --surface-alt: #edf1f6;
-  --surface-raised: #e4e9f1;
-  --border: #d4dbe5;
-  --border-subtle: #e1e6ed;
-  --border-strong: #b7c1cf;
-  --text: #263243;
-  --text-strong: #17212f;
-  --text-soft: #3b4859;
-  --text-muted: #526174;
-  --text-subtle: #64748b;
-  --text-faint: #64748b;
-  --accent: #5146b8;
-  --accent-surface: #5146b81a;
-  --accent-contrast: #ffffff;
-  --success: #137547;
-  --success-surface: #15965318;
-  --warning: #8a5700;
-  --warning-surface: #e9a32322;
-  --danger: #b42318;
-  --danger-surface: #d92d2018;
-}
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
 
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme]) {
-    color-scheme: light;
-    --app-bg: #f4f6fa;
-    --surface: #ffffff;
-    --surface-alt: #edf1f6;
-    --surface-raised: #e4e9f1;
-    --border: #d4dbe5;
-    --border-subtle: #e1e6ed;
-    --border-strong: #b7c1cf;
-    --text: #263243;
-    --text-strong: #17212f;
-    --text-soft: #3b4859;
-    --text-muted: #526174;
-    --text-subtle: #64748b;
-    --text-faint: #64748b;
-    --accent: #5146b8;
-    --accent-surface: #5146b81a;
-    --accent-contrast: #ffffff;
-    --success: #137547;
-    --success-surface: #15965318;
-    --warning: #8a5700;
-    --warning-surface: #e9a32322;
-    --danger: #b42318;
-    --danger-surface: #d92d2018;
-  }
+  :root:not([data-theme]) { color-scheme: light; }
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
   margin: 0;
-  background: var(--app-bg);
+  min-height: 100vh;
+  background:
+    radial-gradient(900px 420px at 8% -8%, var(--app-glow), transparent 70%),
+    var(--app-bg);
+  background-attachment: fixed;
   color: var(--text);
+  font-size: 15px;
 }
 
 a {
@@ -97,8 +103,29 @@ a {
   text-decoration: none;
 }
 
-button {
-  font-family: inherit;
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+code {
+  padding: 0.1em 0.4em;
+  border-radius: 5px;
+  background: var(--surface-raised);
+  font-family: ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;
+  font-size: 0.86em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 @media (max-width: 768px) {
@@ -106,5 +133,12 @@ button {
   textarea,
   select:not([multiple]) {
     font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

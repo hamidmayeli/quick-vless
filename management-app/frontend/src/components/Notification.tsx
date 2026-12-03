@@ -1,7 +1,15 @@
 import { useEffect } from 'react'
+import { Icon, type IconName } from './Icon'
 import styles from './Notification.module.css'
 
 export type NotificationVariant = 'info' | 'success' | 'warning' | 'error'
+
+const ICONS: Record<NotificationVariant, IconName> = {
+  info: 'info',
+  success: 'check',
+  warning: 'alert',
+  error: 'alertCircle',
+}
 
 interface NotificationProps {
   variant: NotificationVariant
@@ -25,13 +33,14 @@ export function Notification({ variant, message, title, action, onDismiss, durat
       role={variant === 'warning' || variant === 'error' ? 'alert' : 'status'}
       aria-live={variant === 'warning' || variant === 'error' ? 'assertive' : 'polite'}
     >
+      <span className={styles.icon}><Icon name={ICONS[variant]} size={18} /></span>
       <div className={styles.content}>
         {title && <strong className={styles.title}>{title}</strong>}
         <p className={styles.message}>{message}</p>
         {action && <button className={styles.action} type="button" onClick={action.onClick}>{action.label}</button>}
       </div>
       <button className={styles.dismiss} type="button" onClick={onDismiss} aria-label="Dismiss notification">
-        ×
+        <Icon name="x" size={16} />
       </button>
     </div>
   )

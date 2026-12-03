@@ -1,184 +1,56 @@
-.page { display: flex; flex-direction: column; gap: 1.75rem; }
-
-.title { margin: 0; font-size: 1.4rem; color: var(--text); }
-
-.state { color: var(--text-faint); }
-.error { color: var(--danger); }
-
-.cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 0.65rem;
-}
-
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.65rem 0.75rem;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  min-width: 0;
-}
-
-.cardHeader {
+/* ───── Filters ───── */
+.filterBar {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-}
-
-.userDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.userName {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.usedLabel {
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: var(--accent);
-  line-height: 1.2;
-}
-
-.cardFooter {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  margin-top: auto;
-}
-
-.quota { font-size: 0.72rem; color: var(--text-subtle); }
-
-.progressTrack {
-  height: 4px;
-  background: var(--surface-raised);
-  border-radius: 2px;
-  overflow: hidden;
-  margin-top: 0.1rem;
-}
-
-.progressBar {
-  height: 100%;
-  border-radius: 2px;
-  transition: width 0.4s ease;
-}
-
-.shareLayout {
-  display: grid;
-  grid-template-columns: minmax(260px, 300px) 1fr;
-  gap: 1.5rem;
-  align-items: center;
-}
-
-.pieWrap {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  min-width: 0;
-}
-
-.cardsWrap {
-  min-width: 0;
-}
-
-.chartWrap {
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  padding: 0.7rem 0.85rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 1.25rem;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
 }
 
-.chartTitle { margin: 0 0 1rem; font-size: 0.9rem; color: var(--text-subtle); font-weight: 500; }
-
-.userFilters {
+.filterGroup {
   display: flex;
+  align-items: center;
+  gap: 0.6rem;
   flex-wrap: wrap;
-  gap: 0.65rem 1rem;
-  margin: -0.25rem 0 1rem;
 }
 
-.filterOption {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  color: var(--text-muted);
+.filterGroupEnd { margin-left: auto; }
+
+.filterLabel {
+  color: var(--text-subtle);
   font-size: 0.8rem;
-  cursor: pointer;
+  font-weight: 600;
 }
 
-.filterOption input {
-  accent-color: var(--accent);
-  cursor: pointer;
+.customRange {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.6rem;
 }
 
-.periodFilter {
+.dateField {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.65rem 1rem;
-  padding: 0.8rem 1rem;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  gap: 0.45rem;
+  color: var(--text-subtle);
+  font-size: 0.8rem;
+  font-weight: 550;
 }
 
-.periodLabel {
-  color: var(--text);
-  font-size: 0.85rem;
-  font-weight: 600;
-  margin-right: 0.25rem;
+.dateField input {
+  width: auto;
+  height: 2.125rem;
+  padding: 0 0.6rem;
+  font-size: 0.82rem;
 }
 
-.periodPresets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-.periodButton {
-  color: var(--text-muted);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  padding: 0.3rem 0.65rem;
-  cursor: pointer;
-}
-
-.periodButtonActive {
-  color: var(--accent-contrast);
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.periodFilter input[type='datetime-local'] {
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  padding: 0.3rem 0.45rem;
-  color-scheme: inherit;
-}
-
-.clearPeriod {
-  color: var(--text-muted);
-  background: transparent;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  padding: 0.3rem 0.65rem;
-  cursor: pointer;
-}
+/* ───── Chart cards ───── */
+.chartCard { padding-bottom: 1rem; }
 
 .reportGrid {
   display: grid;
@@ -186,25 +58,201 @@
   gap: 1.25rem;
 }
 
-.empty { margin: 0; color: var(--text-faint); font-size: 0.9rem; }
-
-@media (max-width: 768px) {
-  .shareLayout {
-    grid-template-columns: 1fr;
-    gap: 1.25rem;
-  }
+.empty {
+  margin: 0;
+  padding: 2.5rem 1rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-faint);
+  font-size: 0.875rem;
+  text-align: center;
 }
 
-@media (max-width: 480px) {
-  .cards {
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  }
+.legendNote {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
 
-  .chartWrap {
-    padding: 1rem 0.75rem;
-  }
+.legendSwatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
 
-  .reportGrid {
-    grid-template-columns: 1fr;
-  }
+.scrollY {
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+/* ───── Usage share ───── */
+.shareLayout {
+  display: grid;
+  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: center;
+}
+
+.pieWrap {
+  position: relative;
+  min-width: 0;
+}
+
+.pieCenter {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.pieCenter strong {
+  color: var(--text-strong);
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pieCenter span {
+  color: var(--text-faint);
+  font-size: 0.72rem;
+}
+
+.cardsWrap {
+  min-width: 0;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.summaryList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.summaryItem {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.2rem 0.6rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: var(--radius-sm);
+}
+
+.summaryItem:hover { background: var(--surface-alt); }
+
+.userDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.userName {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usedLabel {
+  color: var(--text-strong);
+  font-size: 0.85rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.progressTrack {
+  grid-column: 2;
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-raised);
+}
+
+.progressBar {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.4s var(--ease);
+}
+
+.quota {
+  grid-column: 2 / 4;
+  color: var(--text-faint);
+  font-size: 0.72rem;
+}
+
+.progressTrack + .quota { grid-column: 3; text-align: right; }
+.quotaHot { color: var(--danger); font-weight: 600; }
+
+/* ───── User selection chips (checkboxes) ───── */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.25rem 0.75rem 0.25rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-subtle);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.chip:hover { border-color: var(--border-strong); }
+
+.chipOn {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+/* The checkbox itself is the color swatch: filled when on, outlined when off. */
+.chipCheck {
+  appearance: none;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  cursor: pointer;
+}
+
+.chipCheck:checked { background: currentColor; }
+.chipCheck:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 1100px) {
+  .reportGrid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .filterBar { padding: 0.75rem; }
+  .filterGroupEnd { margin-left: 0; }
+  .shareLayout { grid-template-columns: 1fr; }
+  .cardsWrap { max-height: none; }
+  .chartCard { padding: 1rem 0.75rem 0.75rem; }
+  .dateField { flex: 1 1 100%; }
+  .dateField input { flex: 1; }
 }

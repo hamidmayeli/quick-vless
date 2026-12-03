@@ -1,40 +1,6 @@
 .intro {
-  margin: 0;
-  font-size: 0.85rem;
-  color: var(--text-subtle);
-  max-width: 720px;
-}
-
-.banner {
-  margin: 0;
-  padding: 0.7rem 0.9rem;
-  border-radius: 8px;
-  font-size: 0.85rem;
-}
-
-.bannerError {
-  composes: banner;
-  background: var(--danger-surface);
-  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-  color: var(--danger);
-}
-
-.bannerWarning {
-  composes: banner;
-  background: var(--warning-surface);
-  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
-  color: var(--warning);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.bannerSuccess {
-  composes: banner;
-  background: var(--success-surface);
-  border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
-  color: var(--success);
+  max-width: 46rem;
+  line-height: 1.55;
 }
 
 .list {
@@ -46,42 +12,125 @@
 .card {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  padding: 1.1rem 1.25rem;
+  gap: 1rem;
+  padding: 1.25rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 .cardActive {
-  composes: card;
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background:
+    linear-gradient(180deg, var(--accent-surface), transparent 60%),
+    var(--surface);
+  box-shadow: 0 0 0 3px var(--accent-surface), var(--shadow-sm);
+}
+
+.cardInvalid {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
 }
 
 .cardHeader {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.65rem;
   flex-wrap: wrap;
 }
 
+.cardIcon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+}
+
+.cardActive .cardIcon {
+  background: var(--logo-gradient);
+  color: #fff;
+}
+
+.cardActive .cardIcon svg { fill: #fff; stroke: none; }
+
 .name {
-  margin: 0;
+  margin: 0 auto 0 0;
+  color: var(--text-strong);
   font-size: 1rem;
-  color: var(--text);
-  margin-right: auto;
+  font-weight: 650;
   word-break: break-all;
 }
 
-.inbounds,
-.errors {
+.inbounds {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
   margin: 0;
-  padding-left: 1.1rem;
-  font-size: 0.82rem;
+  padding: 0;
+  list-style: none;
 }
 
-.inbounds { color: var(--text-muted); }
-.errors { color: var(--danger); }
+.inbound {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+}
+
+.inboundTag {
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.inboundMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.transport {
+  color: var(--text-muted);
+  font-family: ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.chip {
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-family: ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+}
+
+.errors {
+  margin: 0;
+  padding: 0.65rem 0.8rem 0.65rem 1.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--danger-surface);
+  color: var(--danger);
+  font-size: 0.82rem;
+}
 
 .actions {
   display: flex;
@@ -89,10 +138,4 @@
   margin-top: auto;
 }
 
-.badgeWarn {
-  padding: 0.2rem 0.55rem;
-  background: var(--danger-surface);
-  color: var(--danger);
-  border-radius: 20px;
-  font-size: 0.78rem;
-}
+.actions > button { flex: 1; }

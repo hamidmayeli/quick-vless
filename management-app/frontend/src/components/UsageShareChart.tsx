@@ -1,51 +1,74 @@
-import { PieChart, Pie, Tooltip, ResponsiveContainer, Legend } from 'recharts'
+import { PieChart, Pie, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import type { UserUsageSummary } from '@/types'
-import { CHART_COLORS } from './usageData'
+import { formatBytes, TOOLTIP_PROPS } from './usageData'
+import ui from '@/styles/ui.module.css'
 import styles from '../pages/UsagePage.module.css'
 import { UsageSummaryCards } from './UsageSummaryCards'
 
-export function UsageShareChart({ summaries }: { summaries: UserUsageSummary[] }) {
-  const pieData = summaries
-    .filter((summary) => summary.totalGb > 0)
+type UserColors = Map<string, { color: string; slotted: boolean }>
+
+export function UsageShareChart({ summaries, colors }: { summaries: UserUsageSummary[]; colors: UserColors }) {
+  const withUsage = summaries
+    .filter((summary) => summary.totalBytes > 0)
     .sort((a, b) => b.totalBytes - a.totalBytes)
-    .map((summary, index) => ({
-      name: summary.name,
-      value: summary.totalGb,
-      fill: CHART_COLORS[index % CHART_COLORS.length],
-    }))
+  // Users without their own color slot fold into a single neutral "Other" slice.
+  const named = withUsage.filter((summary) => colors.get(summary.userId)?.slotted)
+  const rest = withUsage.filter((summary) => !colors.get(summary.userId)?.slotted)
+  const pieData = [
+    ...named.map((summary) => ({ name: summary.name, value: summary.totalBytes, fill: colors.get(summary.userId)!.color })),
+    ...(rest.length > 0
+      ? [{ name: `Other (${rest.length})`, value: rest.reduce((sum, summary) => sum + summary.totalBytes, 0), fill: 'var(--series-other)' }]
+      : []),
+  ]
+  const totalBytes = withUsage.reduce((sum, summary) => sum + summary.totalBytes, 0)
 
   return (
-    <section className={styles.chartWrap}>
-      <h3 className={styles.chartTitle}>Usage share by user</h3>
+    <section className={`${ui.card} ${styles.chartCard}`}>
+      <div className={ui.cardHeader}>
+        <div>
+          <h3 className={ui.cardTitle}>Usage share by user</h3>
+          <p className={ui.cardSubtitle}>All recorded traffic, with quota progress</p>
+        </div>
+      </div>
       <div className={styles.shareLayout}>
         <div className={styles.pieWrap}>
           {pieData.length === 0 ? (
             <p className={styles.empty}>No usage data available</p>
           ) : (
-            <ResponsiveContainer width="100%" height={260}>
-              <PieChart>
-                <Pie
-                  data={pieData}
-                  dataKey="value"
-                  nameKey="name"
-                  innerRadius={55}
-                  outerRadius={85}
-                  paddingAngle={3}
-                />
-                <Tooltip
-                  contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)' }}
-                  formatter={(value, name) => [
-                    `${Number(value).toFixed(2)} GB`,
-                    summaries.find((summary) => summary.userId === name)?.name ?? name,
-                  ]}
-                />
-                <Legend />
-              </PieChart>
-            </ResponsiveContainer>
+            <>
+              <ResponsiveContainer width="100%" height={220}>
+                <PieChart>
+                  <Pie
+                    data={pieData}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={66}
+                    outerRadius={96}
+                    paddingAngle={pieData.length > 1 ? 2 : 0}
+                    stroke="var(--surface)"
+                    strokeWidth={2}
+                    isAnimationActive={false}
+                  >
+                    {pieData.map((entry) => <Cell key={entry.name} fill={entry.fill} />)}
+                  </Pie>
+                  <Tooltip
+                    {...TOOLTIP_PROPS}
+                    formatter={(value, name) => [
+                      `${formatBytes(Number(value))} · ${Math.round((Number(value) / totalBytes) * 100)}%`,
+                      name,
+                    ]}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+              <div className={styles.pieCenter} aria-hidden="true">
+                <strong>{formatBytes(totalBytes)}</strong>
+                <span>total</span>
+              </div>
+            </>
           )}
         </div>
         <div className={styles.cardsWrap}>
-          <UsageSummaryCards summaries={summaries} />
+          <UsageSummaryCards summaries={summaries} colors={colors} />
         </div>
       </div>
     </section>

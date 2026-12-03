@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Icon, type IconName } from './Icon'
 import { SettingsModal } from './SettingsModal'
 import styles from './Layout.module.css'
 
@@ -7,6 +8,21 @@ interface LayoutProps {
   onLogout: () => void
   username: string | null
   isSuperAdmin: boolean
+}
+
+interface NavItem { to: string; label: string; icon: IconName; superAdminOnly?: boolean }
+
+const NAV_ITEMS: NavItem[] = [
+  { to: '/users', label: 'Users', icon: 'users' },
+  { to: '/usage', label: 'Usage', icon: 'chart' },
+  { to: '/admins', label: 'Admins', icon: 'shield', superAdminOnly: true },
+  { to: '/profiles', label: 'Profiles', icon: 'layers', superAdminOnly: true },
+]
+
+function initials(name: string) {
+  const parts = name.split(/[\s._@-]+/).filter(Boolean)
+  const letters = parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)
+  return letters.toUpperCase()
 }
 
 export function Layout({ onLogout, username, isSuperAdmin }: LayoutProps) {
@@ -29,51 +45,78 @@ export function Layout({ onLogout, username, isSuperAdmin }: LayoutProps) {
     navigate('/login', { replace: true })
   }
 
+  const items = NAV_ITEMS.filter((item) => !item.superAdminOnly || isSuperAdmin)
+
   return (
     <div className={styles.shell}>
       {menuOpen && <button className={styles.menuBackdrop} onClick={() => setMenuOpen(false)} aria-label="Close menu" />}
-      <nav className={styles.nav}>
-        <span className={styles.brand}>Easy Xray</span>
-        <button
-          className={styles.menuToggle}
-          type="button"
-          aria-label={menuOpen ? 'Close menu' : 'Open menu'}
-          aria-expanded={menuOpen}
-          aria-controls="primary-menu"
-          onClick={() => setMenuOpen((open) => !open)}
-        >
-          <span />
-          <span />
-          <span />
-        </button>
-        <div id="primary-menu" className={`${styles.menuPanel} ${menuOpen ? styles.menuPanelOpen : ''}`}>
+      <nav className={styles.nav} aria-label="Primary">
+        <div className={styles.bar}>
+          <span className={styles.brand}>
+            <span className={styles.logo} aria-hidden="true"><Icon name="zap" size={17} /></span>
+            <span className={styles.brandText}>Easy Xray</span>
+          </span>
+
           <div className={styles.links}>
-            <NavLink to="/users" className={({ isActive }) => isActive ? styles.active : ''} onClick={() => setMenuOpen(false)}>Users</NavLink>
-            <NavLink to="/usage" className={({ isActive }) => isActive ? styles.active : ''} onClick={() => setMenuOpen(false)}>Usage</NavLink>
-            {isSuperAdmin && (
-              <>
-                <NavLink to="/admins" className={({ isActive }) => isActive ? styles.active : ''} onClick={() => setMenuOpen(false)}>Admins</NavLink>
-                <NavLink to="/profiles" className={({ isActive }) => isActive ? styles.active : ''} onClick={() => setMenuOpen(false)}>Profiles</NavLink>
-              </>
+            {items.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) => `${styles.link} ${isActive ? styles.active : ''}`}
+                onClick={() => setMenuOpen(false)}
+              >
+                <Icon name={item.icon} />
+                <span className={styles.linkLabel}>{item.label}</span>
+              </NavLink>
+            ))}
+          </div>
+
+          <button
+            className={styles.menuToggle}
+            type="button"
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={menuOpen}
+            aria-controls="primary-menu"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <Icon name={menuOpen ? 'x' : 'more'} size={20} />
+          </button>
+
+          <div id="primary-menu" className={`${styles.menuPanel} ${menuOpen ? styles.menuPanelOpen : ''}`}>
+            {username && (
+              <div className={styles.account}>
+                <span className={styles.avatar} aria-hidden="true">{initials(username)}</span>
+                <span className={styles.whoami} data-testid="signed-in-as">
+                  <span className={styles.whoName}>{username}</span>
+                  {isSuperAdmin && (
+                    <>
+                      <span className={styles.whoSeparator}>{' · '}</span>
+                      <span className={styles.whoRole}>Super admin</span>
+                    </>
+                  )}
+                </span>
+              </div>
             )}
             <button
               type="button"
-              className={`${styles.navButton} ${settingsOpen ? styles.active : ''}`}
+              className={`${styles.action} ${settingsOpen ? styles.actionActive : ''}`}
+              title="Settings"
               onClick={() => { setMenuOpen(false); setSettingsOpen(true) }}
             >
-              Settings
+              <Icon name="settings" />
+              <span className={styles.actionLabel}>Settings</span>
+            </button>
+            <button type="button" className={`${styles.action} ${styles.logout}`} title="Logout" onClick={handleLogout}>
+              <Icon name="logout" />
+              <span className={styles.actionLabel}>Logout</span>
             </button>
           </div>
-          {username && (
-            <span className={styles.whoami} data-testid="signed-in-as">
-              {username}{isSuperAdmin ? ' · Super admin' : ''}
-            </span>
-          )}
-          <button className={styles.logout} onClick={handleLogout}>Logout</button>
         </div>
       </nav>
-      <main className={`${styles.main} ${pathname === '/usage' ? styles.mainWide : ''}`}>
-        <Outlet />
+      <main className={styles.main}>
+        <div className={`${styles.content} ${pathname === '/usage' ? styles.contentWide : ''}`}>
+          <Outlet />
+        </div>
       </main>
       {settingsOpen && <SettingsModal isSuperAdmin={isSuperAdmin} onClose={() => setSettingsOpen(false)} />}
     </div>

@@ -7,8 +7,10 @@ import { UsageShareChart } from '@/components/UsageShareChart'
 import { AggregateUsageChart } from '@/components/AggregateUsageChart'
 import { UserUsageChart } from '@/components/UserUsageChart'
 import { WeeklyComparisonChart } from '@/components/WeeklyComparisonChart'
-import { formatDateTimeLocal, getTimeZone, useTimeZone } from '@/settings/timezone'
-import { filterRecordsByPeriod, type UsageGrouping, type UsagePeriod } from '@/components/usageData'
+import { Icon } from '@/components/Icon'
+import { formatDateTimeLocal, getTimeZone, TIMEZONE_OPTIONS, useTimeZone } from '@/settings/timezone'
+import { buildUserColors, filterRecordsByPeriod, formatBytes, type UsageGrouping, type UsagePeriod } from '@/components/usageData'
+import ui from '@/styles/ui.module.css'
 import styles from './UsagePage.module.css'
 
 type PeriodPreset = '24h' | '7d' | '30d' | 'custom'
@@ -17,6 +19,12 @@ const PERIOD_PRESETS: { value: Exclude<PeriodPreset, 'custom'>; label: string; m
   { value: '24h', label: '24 hours', milliseconds: 24 * 60 * 60 * 1000 },
   { value: '7d', label: '7 days', milliseconds: 7 * 24 * 60 * 60 * 1000 },
   { value: '30d', label: '30 days', milliseconds: 30 * 24 * 60 * 60 * 1000 },
+]
+
+const GROUPING_OPTIONS: { value: UsageGrouping; label: string }[] = [
+  { value: 'none', label: 'None' },
+  { value: 'hourly', label: 'Hourly' },
+  { value: 'daily', label: 'Daily' },
 ]
 
 export function UsagePage() {
@@ -32,6 +40,7 @@ export function UsagePage() {
 
   const records = useMemo(() => summaries.flatMap((summary) => summary.records), [summaries])
   const anchor = useMemo(() => records.reduce((latest, record) => Math.max(latest, Date.parse(record.date)), 0), [records])
+  const colors = useMemo(() => buildUserColors(summaries), [summaries])
 
   const selectedPreset = PERIOD_PRESETS.find((preset) => preset.value === periodPreset)
   const period = useMemo<UsagePeriod>(() => {
@@ -46,44 +55,70 @@ export function UsagePage() {
 
   const chartRecords = useMemo(() => filterRecordsByPeriod(records, period, timeZone), [records, period, timeZone])
 
-  if (usersLoading || usageLoading) return <p className={styles.state}>Loading usage data…</p>
-  if (error) return <p className={styles.error}>{error}</p>
+  const kpis = useMemo(() => {
+    let total = 0
+    const activeUsers = new Set<string>()
+    for (const record of chartRecords) {
+      total += record.total
+      if (record.total > 0) activeUsers.add(record.user_id)
+    }
+    return { total, activeUsers: activeUsers.size }
+  }, [chartRecords])
+
+  if (usersLoading || usageLoading) return <p className={ui.state} role="status"><span className={ui.spinner} />Loading usage data…</p>
+  if (error) return <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
 
   const selectPreset = (preset: PeriodPreset) => {
     if (preset === 'custom') setCustomPeriod(period)
     setPeriodPreset(preset)
   }
 
+  const periodLabel = selectedPreset ? `Last ${selectedPreset.label}` : 'Custom range'
+  const timeZoneLabel = timeZoneSetting === 'browser'
+    ? 'browser time zone'
+    : `${TIMEZONE_OPTIONS.find((option) => option.value === timeZoneSetting)?.label ?? timeZoneSetting} time`
+
   return (
-    <div className={styles.page}>
-      <h2 className={styles.title}>Usage Report</h2>
-      <UsageShareChart summaries={summaries} />
-      <div className={styles.periodFilter}>
-        <span className={styles.periodLabel}>Visible period</span>
-        <div className={styles.periodPresets}>
-          {PERIOD_PRESETS.map((preset) => (
-            <button
-              key={preset.value}
-              type="button"
-              className={`${styles.periodButton} ${periodPreset === preset.value ? styles.periodButtonActive : ''}`}
-              onClick={() => selectPreset(preset.value)}
-            >
-              {preset.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            className={`${styles.periodButton} ${periodPreset === 'custom' ? styles.periodButtonActive : ''}`}
-            onClick={() => selectPreset('custom')}
-          >
-            Custom
-          </button>
+    <div className={ui.page}>
+      <div className={ui.pageHeader}>
+        <div>
+          <h2 className={ui.pageTitle}>Usage Report</h2>
+          <p className={ui.pageSubtitle}>{periodLabel} · times shown in {timeZoneLabel}</p>
         </div>
+      </div>
+
+      <div className={styles.filterBar}>
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel} id="usage-period-label">Period</span>
+          <div className={ui.segmented} role="group" aria-labelledby="usage-period-label">
+            {PERIOD_PRESETS.map((preset) => (
+              <button
+                key={preset.value}
+                type="button"
+                className={`${ui.segment} ${periodPreset === preset.value ? ui.segmentActive : ''}`}
+                aria-pressed={periodPreset === preset.value}
+                onClick={() => selectPreset(preset.value)}
+              >
+                {preset.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`${ui.segment} ${periodPreset === 'custom' ? ui.segmentActive : ''}`}
+              aria-pressed={periodPreset === 'custom'}
+              onClick={() => selectPreset('custom')}
+            >
+              Custom
+            </button>
+          </div>
+        </div>
+
         {periodPreset === 'custom' && (
-          <>
-            <label className={styles.filterOption}>
-              From
+          <div className={styles.customRange}>
+            <label className={styles.dateField}>
+              <span>From</span>
               <input
+                className={ui.input}
                 type="datetime-local"
                 value={period.from}
                 max={period.to || undefined}
@@ -92,9 +127,10 @@ export function UsagePage() {
                 }}
               />
             </label>
-            <label className={styles.filterOption}>
-              To
+            <label className={styles.dateField}>
+              <span>To</span>
               <input
+                className={ui.input}
                 type="datetime-local"
                 value={period.to}
                 min={period.from || undefined}
@@ -103,22 +139,57 @@ export function UsagePage() {
                 }}
               />
             </label>
-            <button type="button" className={styles.clearPeriod} onClick={() => setCustomPeriod({ from: '', to: '' })}>
+            <button type="button" className={`${ui.btn} ${ui.btnSm}`} onClick={() => setCustomPeriod({ from: '', to: '' })}>
               Clear
             </button>
-          </>
+          </div>
         )}
+
+        <div className={`${styles.filterGroup} ${styles.filterGroupEnd}`}>
+          <span className={styles.filterLabel} id="usage-grouping-label">Group by</span>
+          <div className={ui.segmented} role="group" aria-labelledby="usage-grouping-label">
+            {GROUPING_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={`${ui.segment} ${grouping === option.value ? ui.segmentActive : ''}`}
+                aria-pressed={grouping === option.value}
+                onClick={() => setGrouping(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
-      <AggregateUsageChart records={chartRecords} users={users} isSuperAdmin={isSuperAdmin} grouping={grouping} timeZone={timeZone} onGroupingChange={setGrouping} />
+
+      <div className={ui.stats}>
+        <div className={ui.stat}>
+          <span className={ui.statLabel}><Icon name="activity" size={15} />Total traffic</span>
+          <span className={ui.statValue}>{formatBytes(kpis.total)}</span>
+          <span className={ui.statMeta}>{chartRecords.length === 0 ? 'No records in this period' : periodLabel.toLowerCase()}</span>
+        </div>
+        <div className={ui.stat}>
+          <span className={ui.statLabel}><Icon name="user" size={15} />Active users</span>
+          <span className={ui.statValue}>{kpis.activeUsers} / {users.length}</span>
+          <span className={ui.statMeta}>had traffic in this period</span>
+        </div>
+      </div>
+
+      <AggregateUsageChart records={chartRecords} users={users} isSuperAdmin={isSuperAdmin} grouping={grouping} timeZone={timeZone} />
+      <div className={styles.reportGrid}>
+        <UsageShareChart summaries={summaries} colors={colors} />
+        <UsagePerUserChart summaries={summaries} records={chartRecords} />
+      </div>
       <UserUsageChart
         records={chartRecords}
         summaries={summaries}
+        colors={colors}
         grouping={grouping}
         timeZone={timeZone}
         selectedUserIds={selectedUserIds}
         onSelectedUserIdsChange={setSelectedUserIds}
       />
-      <UsagePerUserChart summaries={summaries} records={chartRecords} />
       <WeeklyComparisonChart records={records} anchor={anchor} timeZone={timeZone} />
     </div>
   )

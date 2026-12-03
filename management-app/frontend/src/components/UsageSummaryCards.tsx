@@ -1,37 +1,35 @@
 import type { UserUsageSummary } from '@/types'
-import { CHART_COLORS } from './usageData'
 import styles from '../pages/UsagePage.module.css'
 
-export function UsageSummaryCards({ summaries }: { summaries: UserUsageSummary[] }) {
+type UserColors = Map<string, { color: string; slotted: boolean }>
+
+export function UsageSummaryCards({ summaries, colors }: { summaries: UserUsageSummary[]; colors: UserColors }) {
+  const sorted = [...summaries].sort((a, b) => b.totalBytes - a.totalBytes)
   return (
-    <div className={styles.cards}>
-      {summaries.sort((a, b) => b.totalBytes - a.totalBytes).map((summary, index) => {
+    <ul className={styles.summaryList}>
+      {sorted.map((summary) => {
         const pct = summary.quotaGb ? Math.min(100, Math.round((summary.totalGb / summary.quotaGb) * 100)) : null
-        const dotColor = CHART_COLORS[index % CHART_COLORS.length]
         return (
-          <div key={summary.userId} className={styles.card}>
-            <div className={styles.cardHeader}>
-              <span className={styles.userDot} style={{ backgroundColor: dotColor }} />
-              <span className={styles.userName} title={summary.name}>{summary.name}</span>
-            </div>
+          <li key={summary.userId} className={styles.summaryItem}>
+            <span className={styles.userDot} style={{ backgroundColor: colors.get(summary.userId)?.color ?? 'var(--series-other)' }} />
+            <span className={styles.userName} title={summary.name}>{summary.name}</span>
             <span className={styles.usedLabel}>{summary.totalGb.toFixed(2)} GB</span>
-            <div className={styles.cardFooter}>
-              {summary.quotaGb != null && (
-                <>
-                  <div className={styles.progressTrack}>
-                    <div
-                      className={styles.progressBar}
-                      style={{ width: `${pct}%`, background: pct! >= 90 ? 'var(--danger)' : 'var(--accent)' }}
-                    />
-                  </div>
-                  <span className={styles.quota}>{pct}% of {summary.quotaGb} GB</span>
-                </>
-              )}
-              {summary.quotaGb == null && <span className={styles.quota}>Unlimited</span>}
-            </div>
-          </div>
+            {pct != null ? (
+              <>
+                <span className={styles.progressTrack} aria-hidden="true">
+                  <span
+                    className={styles.progressBar}
+                    style={{ width: `${Math.max(pct, 2)}%`, background: pct >= 90 ? 'var(--danger)' : 'var(--accent-solid)' }}
+                  />
+                </span>
+                <span className={`${styles.quota} ${pct >= 90 ? styles.quotaHot : ''}`}>{pct}% of {summary.quotaGb} GB</span>
+              </>
+            ) : (
+              <span className={styles.quota}>Unlimited</span>
+            )}
+          </li>
         )
       })}
-    </div>
+    </ul>
   )
 }

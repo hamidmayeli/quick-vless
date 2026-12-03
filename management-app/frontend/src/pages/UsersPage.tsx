@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useUsers } from '@/hooks/useUsers'
+import { useUsage } from '@/hooks/useUsage'
 import type { User } from '@/types'
 import { formatQuota, parseQuota } from '@/services/quota'
 import { settingsApi } from '@/services/api'
 import { Notification, type NotificationVariant } from '@/components/Notification'
+import { Icon } from '@/components/Icon'
+import { formatBytes } from '@/components/usageData'
+import ui from '@/styles/ui.module.css'
 import styles from './UsersPage.module.css'
 
 type UserForm = Omit<User, 'id' | 'secret' | 'quota'> & { quota: string }
+type StatusFilter = 'all' | 'active' | 'disabled'
 
 const EMPTY_FORM: UserForm = {
   name: '',
@@ -14,6 +19,33 @@ const EMPTY_FORM: UserForm = {
   expiry: null,
   single_connection: false,
   enabled: true,
+}
+
+const QUOTA_PRESETS = ['10GB', '50GB', '100GB']
+const EXPIRY_PRESETS = [
+  { label: '+30 days', days: 30 },
+  { label: '+90 days', days: 90 },
+  { label: '+1 year', days: 365 },
+]
+const EXPIRING_SOON_DAYS = 7
+const DAY_MS = 86_400_000
+
+function localDateString(date: Date) {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function daysUntil(expiry: string) {
+  const [year, month, day] = expiry.split('-').map(Number)
+  const now = new Date()
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  return Math.round((Date.UTC(year, month - 1, day) - today) / DAY_MS)
+}
+
+function initials(name: string) {
+  const parts = name.trim().split(/[\s._@-]+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  return (parts.length > 1 ? parts[0][0] + parts[1][0] : parts[0].slice(0, 2)).toUpperCase()
 }
 
 function copyTextToClipboard(text: string): Promise<void> {
@@ -54,6 +86,36 @@ function copyWithExecCommand(text: string): boolean {
   return copied
 }
 
+function ExpiryCell({ expiry }: { expiry: string | null }) {
+  if (!expiry) return <span className={ui.muted}>Never</span>
+  const days = daysUntil(expiry)
+  return (
+    <span className={styles.expiry}>
+      <span className={ui.num}>{expiry}</span>
+      {days < 0 && <span className={ui.badgeDanger}>Expired</span>}
+      {days === 0 && <span className={ui.badgeWarning}>Today</span>}
+      {days > 0 && days <= EXPIRING_SOON_DAYS && <span className={ui.badgeWarning}>in {days} {days === 1 ? 'day' : 'days'}</span>}
+    </span>
+  )
+}
+
+function QuotaCell({ quota, usedBytes }: { quota: number | null; usedBytes: number | undefined }) {
+  const pct = quota && usedBytes != null ? Math.min(100, (usedBytes / quota) * 100) : null
+  return (
+    <div className={styles.quota}>
+      <span className={styles.quotaLine}>
+        <span className={ui.num}>{formatQuota(quota)}</span>
+        {usedBytes != null && <span className={styles.quotaUsed}>{formatBytes(usedBytes)} used</span>}
+      </span>
+      {pct != null && (
+        <span className={styles.meter} title={`${Math.round(pct)}% of quota used`}>
+          <span className={pct >= 90 ? styles.meterHot : ''} style={{ width: `${Math.max(pct, 2)}%` }} />
+        </span>
+      )}
+    </div>
+  )
+}
+
 interface UsersPageProps {
   // The super admin sees every admin's users, so show who created each one.
   showOwner: boolean
@@ -61,6 +123,7 @@ interface UsersPageProps {
 
 export function UsersPage({ showOwner }: UsersPageProps) {
   const { users, loading, error, create, update, remove, toggle } = useUsers()
+  const { summaries } = useUsage(users)
   const [editing, setEditing] = useState<User | null>(null)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<UserForm>(EMPTY_FORM)
@@ -68,9 +131,38 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [notification, setNotification] = useState<{ variant: NotificationVariant; message: string } | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const formOpen = creating || editing !== null
+
+  const usedBytesById = useMemo(
+    () => new Map(summaries.map((summary) => [summary.userId, summary.totalBytes])),
+    [summaries],
+  )
+
+  const counts = useMemo(() => {
+    const active = users.filter((user) => user.enabled).length
+    const expiringSoon = users.filter((user) => {
+      if (!user.expiry) return false
+      const days = daysUntil(user.expiry)
+      return days >= 0 && days <= EXPIRING_SOON_DAYS
+    }).length
+    const owners = new Set(users.map((user) => user.created_by ?? 'Unknown admin')).size
+    return { total: users.length, active, disabled: users.length - active, expiringSoon, owners }
+  }, [users])
+
+  const filteredUsers = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return users.filter((user) => {
+      if (statusFilter === 'active' && !user.enabled) return false
+      if (statusFilter === 'disabled' && user.enabled) return false
+      if (!needle) return true
+      return user.name.toLowerCase().includes(needle) || (showOwner && (user.created_by ?? '').toLowerCase().includes(needle))
+    })
+  }, [users, query, statusFilter, showOwner])
+
   const userGroups: { owner: string | null; users: User[] }[] = showOwner
-    ? [...users.reduce((groups, user) => {
+    ? [...filteredUsers.reduce((groups, user) => {
         const owner = user.created_by?.toUpperCase() ?? 'Unknown admin'
         const group = groups.get(owner) ?? []
         group.push(user)
@@ -79,7 +171,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
       }, new Map<string, User[]>())]
         .sort(([ownerA], [ownerB]) => ownerA.localeCompare(ownerB))
         .map(([owner, groupedUsers]) => ({ owner, users: groupedUsers }))
-    : [{ owner: null, users }]
+    : [{ owner: null, users: filteredUsers }]
 
   useEffect(() => {
     void settingsApi.get().catch(() => undefined)
@@ -127,6 +219,8 @@ export function UsersPage({ showOwner }: UsersPageProps) {
       if (creating) await create(data)
       else if (editing) await update(editing.id, data)
       closeForm()
+    } catch {
+      setFormError('Could not save the user. Try again.')
     } finally {
       setSaving(false)
     }
@@ -157,115 +251,296 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     }
   }
 
-  if (loading) return <p className={styles.state}>Loading users…</p>
-  if (error) return <p className={styles.error}>{error}</p>
+  // Keep the list on screen while a mutation reloads it; only block on the first load.
+  if (loading && users.length === 0) return <p className={ui.state} role="status"><span className={ui.spinner} />Loading users…</p>
+  if (error) return <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
+
+  const statusOptions: { value: StatusFilter; label: string; count: number }[] = [
+    { value: 'all', label: 'All', count: counts.total },
+    { value: 'active', label: 'Active', count: counts.active },
+    { value: 'disabled', label: 'Disabled', count: counts.disabled },
+  ]
 
   return (
-    <div className={styles.page}>
-      <div className={styles.header}>
-        <h2 className={styles.title}>Users</h2>
-        <button className={styles.btnPrimary} onClick={openCreate}>+ Add User</button>
-      </div>
-
+    <div className={ui.page}>
       {formOpen && (
-        <div className={styles.formOverlay} onClick={closeForm} role="presentation">
+        <div className={ui.overlay} onClick={closeForm} role="presentation">
           <form
-            className={styles.formDialog}
+            className={ui.modal}
             onClick={(event) => event.stopPropagation()}
             onSubmit={(event) => { event.preventDefault(); void handleSave() }}
             role="dialog"
             aria-modal="true"
             aria-labelledby="user-form-title"
           >
-            <div className={styles.formHeader}>
-              <h3 id="user-form-title" className={styles.formTitle}>
-                {creating ? 'New User' : `Edit — ${editing?.name}`}
-              </h3>
-              <button type="button" className={styles.closeForm} onClick={closeForm} aria-label="Close user form">
-                ×
+            <div className={ui.modalHeader}>
+              <div>
+                <h3 id="user-form-title" className={ui.modalTitle}>
+                  {creating ? 'New User' : `Edit — ${editing?.name}`}
+                </h3>
+                <p className={ui.cardSubtitle}>
+                  {creating ? 'The config URL is ready to copy right after saving.' : 'Changes apply to the next connection.'}
+                </p>
+              </div>
+              <button type="button" className={ui.iconBtn} onClick={closeForm} aria-label="Close user form">
+                <Icon name="x" />
               </button>
             </div>
-            <div className={styles.formBody}>
-              <div className={styles.grid}>
-                <label className={styles.field}>
+            <div className={ui.modalBody}>
+              <div className={ui.formGrid}>
+                <label className={`${ui.field} ${ui.formGridFull}`}>
                   Name
-                  <input className={styles.input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                  <input
+                    className={ui.input}
+                    value={form.name}
+                    placeholder="e.g. alice-phone"
+                    autoFocus
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  />
                 </label>
-                <label className={styles.field}>
-                  Quota
-                  <input className={styles.input} type="text" inputMode="text" value={form.quota} placeholder="Unlimited (e.g. 25GB)"
-                    onChange={(e) => { setForm({ ...form, quota: e.target.value }); setFormError(null) }} />
+                <div className={ui.field}>
+                  <label className={ui.field}>
+                    Quota
+                    <input className={ui.input} type="text" inputMode="text" value={form.quota} placeholder="Unlimited (e.g. 25GB)"
+                      onChange={(e) => { setForm({ ...form, quota: e.target.value }); setFormError(null) }} />
+                  </label>
+                  <div className={ui.quickPicks}>
+                    {QUOTA_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className={`${ui.quickPick} ${parseQuota(form.quota) === parseQuota(preset) ? ui.quickPickActive : ''}`}
+                        onClick={() => { setForm({ ...form, quota: preset }); setFormError(null) }}
+                      >
+                        {preset.replace('GB', ' GB')}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className={`${ui.quickPick} ${!form.quota.trim() ? ui.quickPickActive : ''}`}
+                      onClick={() => { setForm({ ...form, quota: '' }); setFormError(null) }}
+                    >
+                      Unlimited
+                    </button>
+                  </div>
+                </div>
+                <div className={ui.field}>
+                  <label className={ui.field}>
+                    Expiry date
+                    <input className={ui.input} type="date" value={form.expiry ?? ''}
+                      onChange={(e) => setForm({ ...form, expiry: e.target.value || null })} />
+                  </label>
+                  <div className={ui.quickPicks}>
+                    {EXPIRY_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className={ui.quickPick}
+                        onClick={() => setForm({ ...form, expiry: localDateString(new Date(Date.now() + preset.days * DAY_MS)) })}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className={`${ui.quickPick} ${form.expiry == null ? ui.quickPickActive : ''}`}
+                      onClick={() => setForm({ ...form, expiry: null })}
+                    >
+                      Never
+                    </button>
+                  </div>
+                </div>
+                <label className={`${ui.switchField} ${ui.formGridFull}`}>
+                  <span className={ui.switchText}>
+                    Single connection
+                    <span className={ui.fieldHint}>Kick the old session when the user reconnects.</span>
+                  </span>
+                  <input className={ui.switch} type="checkbox" checked={form.single_connection} onChange={(e) => setForm({ ...form, single_connection: e.target.checked })} />
                 </label>
-                <label className={styles.field}>
-                  Expiry date
-                  <input className={styles.input} type="date" value={form.expiry ?? ''}
-                    onChange={(e) => setForm({ ...form, expiry: e.target.value || null })} />
-                </label>
-                <label className={styles.checkField}>
-                  <input type="checkbox" checked={form.single_connection} onChange={(e) => setForm({ ...form, single_connection: e.target.checked })} />
-                  Single connection (kick old on reconnect)
-                </label>
-                <label className={styles.checkField}>
-                  <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
-                  Enabled
+                <label className={`${ui.switchField} ${ui.formGridFull}`}>
+                  <span className={ui.switchText}>
+                    Enabled
+                    <span className={ui.fieldHint}>Disabled users can&apos;t connect.</span>
+                  </span>
+                  <input className={ui.switch} type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
                 </label>
               </div>
-              {formError && <p className={styles.error}>{formError}</p>}
-              <div className={styles.formActions}>
-                <button className={styles.btnPrimary} type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
-                <button className={styles.btnGhost} type="button" onClick={closeForm}>Cancel</button>
-              </div>
+              {formError && (
+                <p className={ui.alertError} role="alert">
+                  <Icon name="alertCircle" size={16} />
+                  <span className={ui.alertBody}>{formError}</span>
+                </p>
+              )}
+            </div>
+            <div className={ui.modalFooter}>
+              <button className={ui.btn} type="button" onClick={closeForm}>Cancel</button>
+              <button className={ui.btnPrimary} type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
             </div>
           </form>
         </div>
       )}
 
-      <div className={styles.tableWrap}>
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Quota</th>
-              <th>Expiry</th>
-              <th>Single conn.</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          {userGroups.map(({ owner, users: groupedUsers }) => (
-            <tbody key={owner ?? 'all-users'}>
-              {owner !== null && (
-                <tr className={styles.groupHeader}>
-                  <th scope="rowgroup" colSpan={6}>{owner}</th>
-                </tr>
-              )}
-              {groupedUsers.map((u) => (
-                <tr key={u.id} className={!u.enabled ? styles.disabled : ''}>
-                  <td data-label="Name">{u.name}</td>
-                  <td data-label="Quota">{formatQuota(u.quota)}</td>
-                  <td data-label="Expiry">{u.expiry ?? '—'}</td>
-                  <td data-label="Single conn.">{u.single_connection ? 'Yes' : 'No'}</td>
-                  <td data-label="Status">
-                    <span className={u.enabled ? styles.badgeOn : styles.badgeOff}>
-                      {u.enabled ? 'Active' : 'Disabled'}
-                    </span>
-                  </td>
-                  <td data-label="Actions" className={styles.actions}>
-                    <button className={styles.btnSmall} onClick={() => openEdit(u)}>Edit</button>
-                    <button className={styles.btnSmall} onClick={() => toggle(u)}>
-                      {u.enabled ? 'Disable' : 'Enable'}
-                    </button>
-                    <button className={styles.btnSmall} onClick={() => void handleCopyConfigUrl(u.id)}>
-                      {copiedId === u.id ? 'Copied!' : 'Copy Config URL'}
-                    </button>
-                    <button className={`${styles.btnSmall} ${styles.danger}`} onClick={() => handleDelete(u.id)}>Delete</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          ))}
-        </table>
+      <div className={ui.pageHeader}>
+        <div>
+          <h2 className={ui.pageTitle}>Users</h2>
+          <p className={ui.pageSubtitle}>
+            {counts.total === 1 ? '1 user' : `${counts.total} users`}
+            {showOwner && counts.total > 0 && ` across ${counts.owners === 1 ? '1 admin' : `${counts.owners} admins`}`}
+            {counts.total > 0 && ` · ${counts.active} active`}
+          </p>
+        </div>
+        <button className={`${ui.btnPrimary} ${ui.fabOnMobile}`} onClick={openCreate}>
+          <Icon name="plus" />
+          <span className={ui.collapseLabel}>Add user</span>
+        </button>
       </div>
+
+      {users.length === 0 ? (
+        <div className={ui.empty}>
+          <span className={ui.emptyIcon}><Icon name="users" /></span>
+          <p>No users yet. Add one above.</p>
+        </div>
+      ) : (
+        <>
+          <div className={ui.stats}>
+            <div className={ui.stat}>
+              <span className={ui.statLabel}><Icon name="users" size={15} />Total users</span>
+              <span className={ui.statValue}>{counts.total}</span>
+            </div>
+            <div className={ui.stat}>
+              <span className={`${ui.statLabel} ${ui.toneSuccess}`}><Icon name="check" size={15} />Enabled</span>
+              <span className={ui.statValue}>{counts.active}</span>
+            </div>
+            <div className={ui.stat}>
+              <span className={`${ui.statLabel} ${ui.toneDanger}`}><Icon name="pause" size={15} />Disabled</span>
+              <span className={ui.statValue}>{counts.disabled}</span>
+            </div>
+            <div className={ui.stat}>
+              <span className={`${ui.statLabel} ${ui.toneWarning}`}><Icon name="calendar" size={15} />Expiring soon</span>
+              <span className={ui.statValue}>{counts.expiringSoon}</span>
+              <span className={ui.statMeta}>within {EXPIRING_SOON_DAYS} days</span>
+            </div>
+          </div>
+
+          <div className={styles.toolbar}>
+            <div className={ui.searchBox}>
+              <Icon name="search" size={16} />
+              <input
+                className={ui.input}
+                type="search"
+                placeholder={showOwner ? 'Search users or admins…' : 'Search users…'}
+                aria-label="Search users"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+            <div className={ui.segmented} role="group" aria-label="Filter by status">
+              {statusOptions.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={`${ui.segment} ${statusFilter === option.value ? ui.segmentActive : ''}`}
+                  aria-pressed={statusFilter === option.value}
+                  onClick={() => setStatusFilter(option.value)}
+                >
+                  {option.label}
+                  <span className={ui.segmentCount}>{option.count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredUsers.length === 0 ? (
+            <div className={ui.empty}>
+              <span className={ui.emptyIcon}><Icon name="search" /></span>
+              <p>No users match the current filters.</p>
+              <button type="button" className={`${ui.btn} ${ui.btnSm}`} onClick={() => { setQuery(''); setStatusFilter('all') }}>
+                Clear filters
+              </button>
+            </div>
+          ) : (
+            <div className={ui.tablePanel}>
+              <div className={ui.tableScroll}>
+                <table className={ui.table}>
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Quota</th>
+                      <th>Expiry</th>
+                      <th>Single conn.</th>
+                      <th>Status</th>
+                      <th className={ui.thActions}>Actions</th>
+                    </tr>
+                  </thead>
+                  {userGroups.map(({ owner, users: groupedUsers }) => (
+                    <tbody key={owner ?? 'all-users'}>
+                      {owner !== null && (
+                        <tr className={ui.groupRow}>
+                          <th scope="rowgroup" colSpan={6}>
+                            {owner}
+                            <span className={ui.badge}>{groupedUsers.length === 1 ? '1 user' : `${groupedUsers.length} users`}</span>
+                          </th>
+                        </tr>
+                      )}
+                      {groupedUsers.map((u) => (
+                        <tr key={u.id} className={!u.enabled ? ui.rowDisabled : ''}>
+                          <td data-label="Name" className={ui.cellCardTitle}>
+                            <span className={ui.cellPrimary}>
+                              <span className={ui.avatar} aria-hidden="true">{initials(u.name)}</span>
+                              <span>{u.name}</span>
+                            </span>
+                          </td>
+                          <td data-label="Quota"><QuotaCell quota={u.quota} usedBytes={usedBytesById.get(u.id)} /></td>
+                          <td data-label="Expiry"><ExpiryCell expiry={u.expiry} /></td>
+                          <td data-label="Single conn.">{u.single_connection ? 'Yes' : 'No'}</td>
+                          <td data-label="Status">
+                            <span className={u.enabled ? ui.badgeSuccess : ui.badgeDanger}>
+                              {u.enabled ? 'Active' : 'Disabled'}
+                            </span>
+                          </td>
+                          <td data-label="Actions" className={ui.cellCardActions}>
+                            <div className={ui.cellActions}>
+                              <button
+                                type="button"
+                                className={`${ui.btn} ${ui.btnSm} ${copiedId === u.id ? styles.copied : ''}`}
+                                onClick={() => void handleCopyConfigUrl(u.id)}
+                              >
+                                <Icon name={copiedId === u.id ? 'check' : 'link'} size={15} />
+                                {copiedId === u.id ? 'Copied!' : 'Copy Config URL'}
+                              </button>
+                              <button type="button" className={ui.iconBtn} onClick={() => openEdit(u)} aria-label="Edit" title="Edit">
+                                <Icon name="pencil" size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                className={ui.iconBtn}
+                                onClick={() => void toggle(u)}
+                                aria-label={u.enabled ? 'Disable' : 'Enable'}
+                                title={u.enabled ? 'Disable' : 'Enable'}
+                              >
+                                <Icon name={u.enabled ? 'pause' : 'play'} size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                className={`${ui.iconBtn} ${ui.iconBtnDanger}`}
+                                onClick={() => void handleDelete(u.id)}
+                                aria-label="Delete"
+                                title="Delete"
+                              >
+                                <Icon name="trash" size={16} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  ))}
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
 
       {notification && (
         <Notification
@@ -274,7 +549,6 @@ export function UsersPage({ showOwner }: UsersPageProps) {
           onDismiss={() => setNotification(null)}
         />
       )}
-      {users.length === 0 && <p className={styles.state}>No users yet. Add one above.</p>}
     </div>
   )
 }

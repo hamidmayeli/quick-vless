@@ -1,43 +1,64 @@
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Rectangle } from 'recharts'
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import type { UsageRecord, UserUsageSummary } from '@/types'
-import { BYTES_PER_GB } from './usageData'
+import { AXIS_TICK, BYTES_PER_GB, TOOLTIP_PROPS } from './usageData'
+import ui from '@/styles/ui.module.css'
 import styles from '../pages/UsagePage.module.css'
+
+const ROW_HEIGHT = 34
 
 export function UsagePerUserChart({ summaries, records }: { summaries: UserUsageSummary[]; records: UsageRecord[] }) {
   const userTotals = new Map<string, number>()
   records.forEach((record) => userTotals.set(record.user_id, (userTotals.get(record.user_id) ?? 0) + record.total))
-  const chartData = summaries.map((summary) => ({
-    name: summary.name,
-    used: Math.round(((userTotals.get(summary.userId) ?? 0) / BYTES_PER_GB) * 100) / 100,
-    pct: summary.quotaGb ? Math.min(100, Math.round((((userTotals.get(summary.userId) ?? 0) / BYTES_PER_GB) / summary.quotaGb) * 100)) : null
-  }))
-  
-  return <div className={styles.chartWrap}>
-    <h3 className={styles.chartTitle}>Data used per user (GB)</h3>
-    <ResponsiveContainer width="100%" height={280}>
-      <BarChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-        <XAxis dataKey="name" tick={{ fill: 'var(--text-subtle)', fontSize: 12 }} />
-        <YAxis unit=" GB" tick={{ fill: 'var(--text-subtle)', fontSize: 12 }} />
-        <Tooltip
-          contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)' }}
-          labelStyle={{ display: 'none' }}
-          itemStyle={{ color: 'var(--text)' }}
-          formatter={(value, _, item) => [`${item.payload.name}: ${Number(value ?? 0).toFixed(2)} GB`]}
-          />
-        <Bar
-          dataKey="used"
-          radius={[4, 4, 0, 0]}
-          shape={(props) => {
-            // props.payload contains your original data entry (including your `pct` value)
-            const fill = props.payload.pct != null && props.payload.pct >= 90 ? 'var(--danger)' : 'var(--accent)';
-            
-            // Return Recharts' standard Rectangle, but with our conditionally overridden fill
-            return <Rectangle {...props} fill={fill} />;
-          }}
-          >
-        </Bar>
-      </BarChart>
-    </ResponsiveContainer>
-  </div>
+  const chartData = summaries
+    .map((summary) => {
+      const usedGb = (userTotals.get(summary.userId) ?? 0) / BYTES_PER_GB
+      return {
+        name: summary.name,
+        used: Math.round(usedGb * 100) / 100,
+        pct: summary.quotaGb ? Math.min(100, Math.round((usedGb / summary.quotaGb) * 100)) : null,
+      }
+    })
+    .sort((a, b) => b.used - a.used)
+  const nearQuota = chartData.some((entry) => entry.pct != null && entry.pct >= 90)
+
+  return (
+    <section className={`${ui.card} ${styles.chartCard}`}>
+      <div className={ui.cardHeader}>
+        <div>
+          <h3 className={ui.cardTitle}>Data used per user</h3>
+          <p className={ui.cardSubtitle}>GB in this period, highest first</p>
+        </div>
+        {nearQuota && (
+          <span className={styles.legendNote}>
+            <span className={styles.legendSwatch} style={{ background: 'var(--danger)' }} />
+            ≥ 90% of quota
+          </span>
+        )}
+      </div>
+      {chartData.length === 0 ? <p className={styles.empty}>No users yet</p> : (
+        <div className={styles.scrollY}>
+          <ResponsiveContainer width="100%" height={Math.max(180, chartData.length * ROW_HEIGHT + 32)}>
+            <BarChart data={chartData} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }} barCategoryGap={8}>
+              <CartesianGrid strokeDasharray="3 4" stroke="var(--border)" horizontal={false} />
+              <XAxis type="number" unit=" GB" tick={AXIS_TICK} tickLine={false} axisLine={false} />
+              <YAxis type="category" dataKey="name" tick={{ ...AXIS_TICK, fill: 'var(--text-muted)' }} width={110} tickLine={false} axisLine={false} />
+              <Tooltip
+                {...TOOLTIP_PROPS}
+                cursor={{ fill: 'var(--surface-raised)', opacity: 0.6 }}
+                formatter={(value, _, item) => [
+                  `${Number(value ?? 0).toFixed(2)} GB${item.payload.pct != null ? ` · ${item.payload.pct}% of quota` : ''}`,
+                  'Used',
+                ]}
+              />
+              <Bar dataKey="used" radius={[0, 4, 4, 0]} maxBarSize={22}>
+                {chartData.map((entry) => (
+                  <Cell key={entry.name} fill={entry.pct != null && entry.pct >= 90 ? 'var(--danger)' : 'var(--series-1)'} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </section>
+  )
 }
