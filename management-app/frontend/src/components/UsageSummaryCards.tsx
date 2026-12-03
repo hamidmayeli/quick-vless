@@ -1,7 +1,6 @@
 import type { UserUsageSummary } from '@/types'
+import type { UserColors } from './usageData'
 import styles from '../pages/UsagePage.module.css'
-
-type UserColors = Map<string, { color: string; slotted: boolean }>
 
 export function UsageSummaryCards({ summaries, colors }: { summaries: UserUsageSummary[]; colors: UserColors }) {
   const sorted = [...summaries].sort((a, b) => b.totalBytes - a.totalBytes)

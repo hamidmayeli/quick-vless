@@ -1,11 +1,9 @@
 import { PieChart, Pie, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import type { UserUsageSummary } from '@/types'
-import { formatBytes, TOOLTIP_PROPS } from './usageData'
+import { formatBytes, TOOLTIP_PROPS, type UserColors } from './usageData'
 import ui from '@/styles/ui.module.css'
 import styles from '../pages/UsagePage.module.css'
 import { UsageSummaryCards } from './UsageSummaryCards'
-
-type UserColors = Map<string, { color: string; slotted: boolean }>
 
 export function UsageShareChart({ summaries, colors }: { summaries: UserUsageSummary[]; colors: UserColors }) {
   const withUsage = summaries

@@ -1,4 +1,4 @@
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 import type { UsageRecord } from '@/types'
 import { AXIS_TICK, buildWeeklyData, formatBytes, TOOLTIP_PROPS, weekColor } from './usageData'
 import ui from '@/styles/ui.module.css'
@@ -34,7 +34,6 @@ export function WeeklyComparisonChart({ records, anchor, timeZone }: { records: 
               {...TOOLTIP_PROPS}
               cursor={{ fill: 'var(--surface-raised)', opacity: 0.6 }}
               formatter={(value, name) => [formatBytes(Number(value)), name]} />
-            <Legend verticalAlign="top" align="right" height={32} iconType="circle" iconSize={9} wrapperStyle={{ fontSize: 12, color: 'var(--text-muted)' }} />
             {weekKeys.map((key, index) => (
               <Bar key={key} dataKey={key} name={weekName(index)} fill={weekColor(index)} radius={[4, 4, 0, 0]} maxBarSize={28} />
             ))}

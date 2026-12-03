@@ -1,8 +1,12 @@
 import type { UsageRecord } from '@/types'
 import { parseDateTimeLocal as parseTimeZoneDateTime } from '@/settings/timezone'
 
-/** Categorical slots defined in index.css (validated for CVD separation in both themes). */
-export const SERIES_SLOTS = 8
+/** Base hues defined in index.css (validated for CVD separation in both themes). */
+const BASE_HUES = 8
+/** Each hue comes in three tones (base, lighter, darker), giving 24 distinct colors. */
+export const SERIES_SLOTS = BASE_HUES * 3
+/** Line style per tone, so similar colors stay distinguishable on line charts. */
+const TONE_DASH = [undefined, '7 3', '2 3']
 
 /** Color for the series at a fixed slot index; anything past the last slot folds into neutral "other". */
 export function seriesColor(slot: number) {
@@ -14,13 +18,23 @@ export function weekColor(weeksAgo: number) {
   return `var(--week-${Math.min(weeksAgo, 5)})`
 }
 
+export interface SeriesStyle { color: string; dash: string | undefined; slotted: boolean }
+export type UserColors = Map<string, SeriesStyle>
+
 /**
- * Assigns each user a stable color slot by all-time usage, so the heaviest users get distinct hues
+ * Assigns each user a stable color slot by all-time usage, so the heaviest users get the base hues
  * and a user keeps the same color on every chart regardless of period or selection.
  */
-export function buildUserColors(summaries: { userId: string; name: string; totalBytes: number }[]) {
+export function buildUserColors(summaries: { userId: string; name: string; totalBytes: number }[]): UserColors {
   const ranked = [...summaries].sort((a, b) => b.totalBytes - a.totalBytes || a.name.localeCompare(b.name))
-  return new Map(ranked.map((summary, index) => [summary.userId, { color: seriesColor(index), slotted: index < SERIES_SLOTS }]))
+  return new Map(ranked.map((summary, index) => {
+    const slotted = index < SERIES_SLOTS
+    return [summary.userId, {
+      color: seriesColor(index),
+      dash: slotted ? TONE_DASH[Math.floor(index / BASE_HUES)] : '8 3 2 3',
+      slotted,
+    }]
+  }))
 }
 
 export const AXIS_TICK = { fill: 'var(--text-faint)', fontSize: 11 }

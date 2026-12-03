@@ -1,10 +1,9 @@
+import { useState } from 'react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Brush } from 'recharts'
 import type { UsageRecord, UserUsageSummary } from '@/types'
-import { AXIS_TICK, buildUsageData, formatBytes, TOOLTIP_PROPS, type UsageGrouping } from './usageData'
+import { AXIS_TICK, buildUsageData, formatBytes, TOOLTIP_PROPS, type UsageGrouping, type UserColors } from './usageData'
 import ui from '@/styles/ui.module.css'
 import styles from '../pages/UsagePage.module.css'
-
-type UserColors = Map<string, { color: string; slotted: boolean }>
 
 interface UserUsageChartProps {
   records: UsageRecord[]
@@ -19,14 +18,22 @@ interface UserUsageChartProps {
 export function UserUsageChart({ records, summaries, colors, grouping, timeZone, selectedUserIds, onSelectedUserIdsChange }: UserUsageChartProps) {
   const usageData = buildUsageData(records, grouping, timeZone)
   const selectedIds = selectedUserIds ?? summaries.map((summary) => summary.userId)
-  const colorOf = (userId: string) => colors.get(userId) ?? { color: 'var(--series-other)', slotted: false }
+  const colorOf = (userId: string) => colors.get(userId) ?? { color: 'var(--series-other)', dash: undefined, slotted: false }
+  // Hovering or focusing a chip spotlights that user's line, which matters once there are many similar colors.
+  const [highlighted, setHighlighted] = useState<string | null>(null)
+  const spotlight = (userId: string) => ({
+    onMouseEnter: () => setHighlighted(userId),
+    onMouseLeave: () => setHighlighted(null),
+    onFocus: () => setHighlighted(userId),
+    onBlur: () => setHighlighted(null),
+  })
 
   return (
     <section className={`${ui.card} ${styles.chartCard}`}>
       <div className={ui.cardHeader}>
         <div>
           <h3 className={ui.cardTitle}>Usage by user</h3>
-          <p className={ui.cardSubtitle}>Pick users to compare. Users without their own color are dashed.</p>
+          <p className={ui.cardSubtitle}>Pick users to compare. Hover a name to highlight its line.</p>
         </div>
       </div>
       <div className={styles.chips}>
@@ -43,7 +50,7 @@ export function UserUsageChart({ records, summaries, colors, grouping, timeZone,
         {summaries.map((summary) => {
           const checked = selectedUserIds === null || selectedUserIds.includes(summary.userId)
           return (
-            <label key={summary.userId} className={`${styles.chip} ${checked ? styles.chipOn : ''}`}>
+            <label key={summary.userId} className={`${styles.chip} ${checked ? styles.chipOn : ''}`} {...spotlight(summary.userId)}>
               <input
                 type="checkbox"
                 className={styles.chipCheck}
@@ -82,7 +89,8 @@ export function UserUsageChart({ records, summaries, colors, grouping, timeZone,
             {summaries
               .filter((summary) => selectedIds.includes(summary.userId))
               .map((summary) => {
-                const { color, slotted } = colorOf(summary.userId)
+                const { color, dash } = colorOf(summary.userId)
+                const dimmed = highlighted !== null && highlighted !== summary.userId
                 return (
                   <Line
                     key={summary.userId}
@@ -90,8 +98,10 @@ export function UserUsageChart({ records, summaries, colors, grouping, timeZone,
                     dataKey={summary.userId}
                     name={summary.userId}
                     stroke={color}
-                    strokeWidth={2}
-                    strokeDasharray={slotted ? undefined : '5 4'}
+                    strokeWidth={highlighted === summary.userId ? 3 : 2}
+                    strokeOpacity={dimmed ? 0.15 : 1}
+                    strokeDasharray={dash}
+                    isAnimationActive={highlighted === null}
                     dot={false}
                     activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }}
                   />
