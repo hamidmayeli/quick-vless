@@ -1,68 +1,52 @@
 version: 2
+
+# All ecosystems are combined into a single weekly pull request
+multi-ecosystem-groups:
+  all:
+    schedule:
+      interval: "weekly"
+
 updates:
-  # Enable version updates for npm (frontend)
+  # npm (frontend and e2e)
   - package-ecosystem: "npm"
-    directory: "/management-app/frontend"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
-    groups:
-      frontend:
-        patterns:
-          - "*"
+    directories:
+      - "/management-app/frontend"
+      - "/management-app/e2e"
+    patterns:
+      - "*"
+    multi-ecosystem-group: "all"
     ignore:
       - dependency-name: "typescript"
         versions: ["7.0.x"]
     cooldown:
       default-days: 3
 
-  # Enable version updates for npm (e2e)
-  - package-ecosystem: "npm"
-    directory: "/management-app/e2e"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
-    groups:
-      e2e:
-        patterns:
-          - "*"
-    ignore:
-      - dependency-name: "typescript"
-        versions: ["7.0.x"]
-    cooldown:
-      default-days: 3
-
-  # Enable version updates for NuGet (.NET backend)
+  # NuGet (.NET backend)
   - package-ecosystem: "nuget"
     directory: "/management-app/backend/API"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
-    groups:
-      backend:
-        patterns:
-          - "*"
+    patterns:
+      - "*"
+    multi-ecosystem-group: "all"
 
-  # Enable version updates for Docker
+  # Docker
   - package-ecosystem: "docker"
-    directory: "/management-app"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+    directories:
+      - "/management-app"
+      - "/deployables"
+    patterns:
+      - "*"
+    multi-ecosystem-group: "all"
 
-  - package-ecosystem: "docker"
-    directory: "/deployables"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+  # Dev containers
+  - package-ecosystem: "devcontainers"
+    directory: "/"
+    patterns:
+      - "*"
+    multi-ecosystem-group: "all"
 
-  # Enable version updates for GitHub Actions
+  # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    groups:
-      actions:
-        patterns:
-          - "*"
+    patterns:
+      - "*"
+    multi-ecosystem-group: "all"
