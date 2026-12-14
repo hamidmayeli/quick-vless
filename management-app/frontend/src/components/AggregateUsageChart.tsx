@@ -14,7 +14,7 @@ const GROUPING_LABEL: Record<UsageGrouping, string> = {
 
 export function AggregateUsageChart({ records, users, isSuperAdmin, grouping, timeZone }: AggregateUsageChartProps) {
   const usageData = buildUsageData(records, grouping, timeZone)
-  const ownerByUserId = new Map(users.map((user) => [user.id, user.created_by ?? 'Unknown admin']))
+  const ownerByUserId = new Map(users.map((user) => [user.id, (user.created_by ?? 'Unknown admin').toLowerCase()]))
   const adminSeries = isSuperAdmin
     ? [...new Set(ownerByUserId.values())].sort((a, b) => a.localeCompare(b)).map((owner) => ({
         owner,

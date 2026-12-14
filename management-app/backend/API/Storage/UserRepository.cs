@@ -13,11 +13,14 @@ public sealed class UserRepository(IConfiguration config)
     {
         if (!File.Exists(_path)) return [];
         await using var stream = File.OpenRead(_path);
-        return await JsonSerializer.DeserializeAsync<List<User>>(stream, _json) ?? [];
+        var users = await JsonSerializer.DeserializeAsync<List<User>>(stream, _json) ?? [];
+        NormalizeOwners(users);
+        return users;
     }
 
     public async Task SaveAllAsync(List<User> users)
     {
+        NormalizeOwners(users);
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         await using var stream = File.Create(_path);
         await JsonSerializer.SerializeAsync(stream, users, _json);
@@ -68,7 +71,7 @@ public sealed class UserRepository(IConfiguration config)
                 .Where(u => string.Equals(u.CreatedBy, fromUsername, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             if (owned.Count == 0) return 0;
-            foreach (var user in owned) user.CreatedBy = toUsername;
+            foreach (var user in owned) user.CreatedBy = NormalizeOwner(toUsername);
             await SaveAllAsync(users);
             return owned.Count;
         }
@@ -88,4 +91,12 @@ public sealed class UserRepository(IConfiguration config)
         }
         finally { _lock.Release(); }
     }
+
+    private static void NormalizeOwners(IEnumerable<User> users)
+    {
+        foreach (var user in users)
+            user.CreatedBy = NormalizeOwner(user.CreatedBy);
+    }
+
+    private static string? NormalizeOwner(string? username) => username?.ToLowerInvariant();
 }

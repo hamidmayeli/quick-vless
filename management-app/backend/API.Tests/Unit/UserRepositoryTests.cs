@@ -70,4 +70,20 @@ public sealed class UserRepositoryTests : IDisposable
 
         Assert.Null(user.CreatedBy);
     }
+
+    [Fact]
+    public async Task GetAll_NormalizesAdminUsernames()
+    {
+        Directory.CreateDirectory(_tempDir);
+        await File.WriteAllTextAsync(UsersPath, """
+            [
+              { "id": "first", "name": "First", "secret": "s", "created_by": "Admin" },
+              { "id": "second", "name": "Second", "secret": "s", "created_by": "admin" }
+            ]
+            """);
+
+        var users = await CreateRepo().GetAllAsync();
+
+        Assert.All(users, user => Assert.Equal("admin", user.CreatedBy));
+    }
 }
