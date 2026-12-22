@@ -52,6 +52,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
           <input
             className={ui.input}
             type="text"
+            name="username"
             autoComplete="username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -64,6 +65,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
           <input
             className={ui.input}
             type="password"
+            name="password"
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
