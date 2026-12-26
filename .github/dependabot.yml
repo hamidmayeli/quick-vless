@@ -15,15 +15,14 @@ updates:
     patterns:
       - "*"
     multi-ecosystem-group: "all"
-    ignore:
-      - dependency-name: "typescript"
-        versions: ["7.0.x"]
     cooldown:
       default-days: 3
 
   # NuGet (.NET backend)
   - package-ecosystem: "nuget"
-    directory: "/management-app/backend/API"
+    directories:
+      - "/management-app/backend/API"
+      - "/management-app/backend/API.Tests"
     patterns:
       - "*"
     multi-ecosystem-group: "all"
