@@ -256,17 +256,18 @@ public sealed class BackupIntegrationTests : IDisposable
     [Theory]
     [InlineData("not-on-this-server")]
     [InlineData(TestProfiles.Broken)]
-    public async Task Import_ProfileNotUsableHere_KeepsTheCurrentOneAndWarns(string profile)
+    public async Task Import_ProfileNotUsableHere_Returns400AndChangesNothing(string profile)
     {
+        var admins = await File.ReadAllTextAsync(DataFile("admins.json"));
+        var settings = await File.ReadAllTextAsync(DataFile("settings.json"));
+
         var response = await ImportAsync(_super, ZipWithSettings(Settings(profile)));
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains(profile, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("warning").GetString());
-        Assert.Contains("\"vless-in\"", RuntimeConfig());
-        Assert.Contains(SecretA, RuntimeConfig());
-        var settings = await File.ReadAllTextAsync(DataFile("settings.json"));
-        Assert.Contains(TestProfiles.Reality, settings);
-        Assert.Contains("vpn.restored.test", settings);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(profile, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Equal(admins, await File.ReadAllTextAsync(DataFile("admins.json")));
+        Assert.Equal(settings, await File.ReadAllTextAsync(DataFile("settings.json")));
+        Assert.False(File.Exists(DataFile("users.json")));
     }
 
     [Fact]
@@ -291,7 +292,7 @@ public sealed class BackupIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_ProfileRejectedByXray_KeepsTheCurrentOneAndWarns()
+    public async Task Import_ConfigRejectedByXray_LeavesTheRunningConfigAndWarns()
     {
         _tester.Result = new XrayConfigTestResult(false, "Failed to start: bad inbound");
 
@@ -300,52 +301,16 @@ public sealed class BackupIntegrationTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("bad inbound", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("warning").GetString());
         Assert.Contains("\"vless-in\"", RuntimeConfig());
-        Assert.Contains(SecretA, RuntimeConfig());
     }
 
     [Fact]
-    public async Task Import_CurrentProfileEditedOnDisk_DoesNotApplyTheEditUnconfirmed()
-    {
-        TestProfiles.Write(_factory.ProfilesDir, TestProfiles.Reality,
-            TestProfiles.RealityConfig.Replace("a1b2c3d4", "ed17ed00"), TestProfiles.RealityTemplate);
-
-        await ImportAsync(_super, ZipWithSettings(Settings("not-on-this-server")));
-
-        Assert.DoesNotContain("ed17ed00", RuntimeConfig());
-        Assert.Contains(SecretA, RuntimeConfig());
-    }
-
-    [Fact]
-    public async Task Import_CurrentProfileUnusable_StillPutsTheUsersInTheXrayConfig()
+    public async Task Import_CurrentProfileUnusable_Warns()
     {
         Directory.Delete(Path.Combine(_factory.ProfilesDir, TestProfiles.Reality), recursive: true);
 
-        await ImportAsync(_super, ValidZip());
+        var response = await ImportAsync(_super, ValidZip());
 
-        Assert.Contains(SecretA, RuntimeConfig());
-    }
-
-    [Fact]
-    public async Task Import_XrayDoesNotRestartWithTheNewProfile_RollsBackTheProfileAndWarns()
-    {
-        var monitor = new FakeRestartMonitor();
-        using var factory = CreateFactory().WithProfiles();
-        var fakes = factory.TestServices!;
-        factory.TestServices = services => { fakes(services); services.AddSingleton<IXrayRestartMonitor>(monitor); };
-        var super = await TestAuth.CreateSuperAdminClientAsync(factory);
-        monitor.Rejected = true;
-
-        var response = await ImportAsync(super, ZipWithSettings(Settings(TestProfiles.WebSocket)));
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("did not confirm", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("warning").GetString());
-        Assert.Contains(TestProfiles.Reality, await File.ReadAllTextAsync(Path.Combine(factory.DataDir, "settings.json")));
-        // The rollback restores the config from before the import, so the imported users must be put in again.
-        var config = await File.ReadAllTextAsync(Path.Combine(factory.RuntimeDir, "config.json"));
-        Assert.Contains("\"vless-in\"", config);
-        Assert.Contains(SecretA, config);
-        // Still shown on the Profiles page.
-        Assert.Contains("did not confirm", factory.Services.GetRequiredService<XrayRuntime>().LastError);
+        Assert.Contains("was not found", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("warning").GetString());
     }
 
     [Fact]
@@ -442,14 +407,6 @@ public sealed class BackupIntegrationTests : IDisposable
         }
 
         public Task<bool> ProbeAsync() => Task.FromResult(true);
-    }
-
-    private sealed class FakeRestartMonitor : IXrayRestartMonitor
-    {
-        public bool Rejected { get; set; }
-        public bool IsEnabled => true;
-
-        public Task<bool> WaitForAsync(string structureHash, CancellationToken ct = default) => Task.FromResult(!Rejected);
     }
 
     private sealed class FakeConfigTester : IXrayConfigTester

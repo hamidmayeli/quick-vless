@@ -17,6 +17,7 @@ public sealed partial class BackupService(
     UserRepository users,
     AdminRepository admins,
     SettingsRepository settings,
+    XrayProfileCatalog profiles,
     XrayRuntime runtime)
 {
     public const long MaxUploadBytes = 256L * 1024 * 1024;
@@ -100,9 +101,15 @@ public sealed partial class BackupService(
             await users.SaveAllAsync(newUsers);
             await ReplaceAdminsAsync(newAdmins);
             ReplaceUsage(usageFiles);
-            if (newSettings is not null) await settings.UpdateAsync(s => s.DomainOverride = newSettings.DomainOverride);
+            if (newSettings is not null)
+                await settings.UpdateAsync(s =>
+                {
+                    s.DomainOverride = newSettings.DomainOverride;
+                    // Null in a backup from a server without profiles: keep the current one.
+                    s.XrayActiveProfile = newSettings.XrayActiveProfile ?? s.XrayActiveProfile;
+                });
 
-            var warning = await RegenerateXrayConfigAsync(newSettings?.XrayActiveProfile, oldUsers);
+            var warning = await RegenerateXrayConfigAsync(oldUsers);
             return new ImportResult(newUsers.Count, newAdmins.Count, usageFiles.Length, warning);
         }
         finally
@@ -111,32 +118,13 @@ public sealed partial class BackupService(
         }
     }
 
-    /// <summary>Activates the backup's profile, or the current one again. Returns a warning when that failed and the current profile was kept.</summary>
-    private async Task<string?> RegenerateXrayConfigAsync(string? backupProfile, List<User> oldUsers)
+    /// <summary>Applies the saved profile with the new users. Returns a warning when that failed, in which case Xray keeps its previous config.</summary>
+    private async Task<string?> RegenerateXrayConfigAsync(List<User> oldUsers)
     {
-        string? warning = null;
-        if ((backupProfile ?? runtime.SelectedProfile) is { } profile)
-        {
-            var result = await runtime.ActivateAsync(profile); // Also saves the profile in settings.json.
-            if (result.Status != ActivationStatus.Activated)
-            {
-                var reason = result.Message ?? (result.Errors is { } errors ? string.Join(" ", errors) : "It does not exist on this server.");
-                warning = $"The profile \"{profile}\" could not be activated: {reason}";
-            }
-        }
-
-        // Activating a profile Xray already runs doesn't restart it, and a failed activation leaves the old users in the config.
-        // So apply the user changes too. Read again, because a secret may have been rotated while Xray restarted.
-        var before = EnabledBySecret(oldUsers);
-        var after = EnabledBySecret(await users.GetAllAsync());
-        foreach (var (secret, user) in before)
-            if (!after.ContainsKey(secret)) await runtime.UserRemovedAsync(user);
-        foreach (var (secret, user) in after)
-            if (!before.ContainsKey(secret)) await runtime.UserAddedAsync(user);
-        return warning;
-
-        static Dictionary<string, User> EnabledBySecret(List<User> list) =>
-            list.Where(u => u.Enabled).DistinctBy(u => u.Secret).ToDictionary(u => u.Secret);
+        foreach (var user in oldUsers)
+            await runtime.UserRemovedAsync(user);
+        await runtime.InitializeAsync();
+        return runtime.LastError;
     }
 
     /// <summary>Admins who are in the backup too stay signed in.</summary>
@@ -244,12 +232,19 @@ public sealed partial class BackupService(
             !string.IsNullOrEmpty(value) && Convert.TryFromBase64String(value, new byte[value.Length], out _);
     }
 
-    private static void CheckSettings(AppSettings values)
+    private void CheckSettings(AppSettings values)
     {
         // The app stores the override as a normalized host with an optional port.
         if (values.DomainOverride is not null
             && !(Uri.TryCreate($"https://{values.DomainOverride}", UriKind.Absolute, out var uri) && uri.Authority == values.DomainOverride))
             throw new InvalidDataException($"{SettingsEntry} contains an invalid domain override.");
+
+        // Profiles are folders on the server and not part of the backup.
+        if (values.XrayActiveProfile is not { } name) return;
+        var profile = profiles.Find(name)
+            ?? throw new InvalidDataException($"The backup uses the profile \"{name}\", which does not exist on this server.");
+        if (!profile.IsValid)
+            throw new InvalidDataException($"The backup uses the profile \"{name}\", which is invalid on this server: {string.Join(" ", profile.Errors)}");
     }
 
     private static async Task WriteJsonAsync<T>(ZipArchive zip, string name, T value, CancellationToken ct)
