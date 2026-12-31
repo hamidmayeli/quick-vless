@@ -168,7 +168,8 @@
 }
 
 .menuToggle,
-.menuBackdrop {
+.menuBackdrop,
+.menuLink {
   display: none;
 }
 
@@ -267,7 +268,7 @@
   .menuToggle {
     display: grid;
     place-items: center;
-    flex: 0 0 3.25rem;
+    flex: 1;
     height: 2.875rem;
     padding: 0;
     border: 0;
@@ -275,6 +276,13 @@
     background: transparent;
     color: var(--text-muted);
     cursor: pointer;
+  }
+
+  .linkInMenu { display: none; }
+
+  .menuToggleActive {
+    background: var(--accent-surface);
+    color: var(--accent);
   }
 
   .menuToggle[aria-expanded='true'] {
@@ -330,6 +338,11 @@
     padding: 0.75rem;
     border-radius: var(--radius-sm);
     text-align: left;
+  }
+
+  .menuLinkActive {
+    background: var(--accent-surface);
+    color: var(--accent);
   }
 
   .actionLabel {

@@ -47,6 +47,9 @@ export function Layout({ onLogout, username, isSuperAdmin }: LayoutProps) {
   }
 
   const items = NAV_ITEMS.filter((item) => !item.superAdminOnly || isSuperAdmin)
+  // On phones these are in the menu: the bottom bar only has room for the main pages.
+  const menuItems = items.filter((item) => item.superAdminOnly)
+  const menuHasCurrentPage = menuItems.some((item) => item.to === pathname)
 
   return (
     <div className={styles.shell}>
@@ -63,7 +66,7 @@ export function Layout({ onLogout, username, isSuperAdmin }: LayoutProps) {
               <NavLink
                 key={item.to}
                 to={item.to}
-                className={({ isActive }) => `${styles.link} ${isActive ? styles.active : ''}`}
+                className={({ isActive }) => `${styles.link} ${isActive ? styles.active : ''} ${item.superAdminOnly ? styles.linkInMenu : ''}`}
                 onClick={() => setMenuOpen(false)}
               >
                 <Icon name={item.icon} />
@@ -73,7 +76,7 @@ export function Layout({ onLogout, username, isSuperAdmin }: LayoutProps) {
           </div>
 
           <button
-            className={styles.menuToggle}
+            className={`${styles.menuToggle} ${menuHasCurrentPage ? styles.menuToggleActive : ''}`}
             type="button"
             aria-label={menuOpen ? 'Close menu' : 'Open menu'}
             aria-expanded={menuOpen}
@@ -98,6 +101,17 @@ export function Layout({ onLogout, username, isSuperAdmin }: LayoutProps) {
                 </span>
               </div>
             )}
+            {menuItems.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) => `${styles.action} ${styles.menuLink} ${isActive ? styles.menuLinkActive : ''}`}
+                onClick={() => setMenuOpen(false)}
+              >
+                <Icon name={item.icon} />
+                <span className={styles.actionLabel}>{item.label}</span>
+              </NavLink>
+            ))}
             <button
               type="button"
               className={`${styles.action} ${settingsOpen ? styles.actionActive : ''}`}
