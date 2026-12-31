@@ -304,6 +304,28 @@ public sealed class BackupIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Import_CurrentProfileEditedOnDisk_DoesNotApplyTheEditUnconfirmed()
+    {
+        TestProfiles.Write(_factory.ProfilesDir, TestProfiles.Reality,
+            TestProfiles.RealityConfig.Replace("a1b2c3d4", "ed17ed00"), TestProfiles.RealityTemplate);
+
+        await ImportAsync(_super, ZipWithSettings(Settings("not-on-this-server")));
+
+        Assert.DoesNotContain("ed17ed00", RuntimeConfig());
+        Assert.Contains(SecretA, RuntimeConfig());
+    }
+
+    [Fact]
+    public async Task Import_CurrentProfileUnusable_StillPutsTheUsersInTheXrayConfig()
+    {
+        Directory.Delete(Path.Combine(_factory.ProfilesDir, TestProfiles.Reality), recursive: true);
+
+        await ImportAsync(_super, ValidZip());
+
+        Assert.Contains(SecretA, RuntimeConfig());
+    }
+
+    [Fact]
     public async Task Import_XrayDoesNotRestartWithTheNewProfile_RollsBackTheProfileAndWarns()
     {
         var monitor = new FakeRestartMonitor();
@@ -322,6 +344,8 @@ public sealed class BackupIntegrationTests : IDisposable
         var config = await File.ReadAllTextAsync(Path.Combine(factory.RuntimeDir, "config.json"));
         Assert.Contains("\"vless-in\"", config);
         Assert.Contains(SecretA, config);
+        // Still shown on the Profiles page.
+        Assert.Contains("did not confirm", factory.Services.GetRequiredService<XrayRuntime>().LastError);
     }
 
     [Fact]

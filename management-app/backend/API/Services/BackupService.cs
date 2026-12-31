@@ -102,7 +102,7 @@ public sealed partial class BackupService(
             ReplaceUsage(usageFiles);
             if (newSettings is not null) await settings.UpdateAsync(s => s.DomainOverride = newSettings.DomainOverride);
 
-            var warning = await RegenerateXrayConfigAsync(newSettings?.XrayActiveProfile, oldUsers, newUsers);
+            var warning = await RegenerateXrayConfigAsync(newSettings?.XrayActiveProfile, oldUsers);
             return new ImportResult(newUsers.Count, newAdmins.Count, usageFiles.Length, warning);
         }
         finally
@@ -112,7 +112,7 @@ public sealed partial class BackupService(
     }
 
     /// <summary>Activates the backup's profile, or the current one again. Returns a warning when that failed and the current profile was kept.</summary>
-    private async Task<string?> RegenerateXrayConfigAsync(string? backupProfile, List<User> oldUsers, List<User> newUsers)
+    private async Task<string?> RegenerateXrayConfigAsync(string? backupProfile, List<User> oldUsers)
     {
         string? warning = null;
         if ((backupProfile ?? runtime.SelectedProfile) is { } profile)
@@ -125,13 +125,18 @@ public sealed partial class BackupService(
             }
         }
 
-        // Activating a profile Xray already runs only rewrites the file. Xray isn't restarted, so tell it which users changed.
-        var kept = newUsers.Where(u => u.Enabled).Select(u => u.Secret).ToHashSet();
-        foreach (var user in oldUsers.Where(u => u.Enabled && !kept.Contains(u.Secret)))
-            await runtime.UserRemovedAsync(user);
-        // Adds every enabled user. Also covers legacy mode and a failed activation, where the config still has the old users.
-        await runtime.InitializeAsync();
+        // Activating a profile Xray already runs doesn't restart it, and a failed activation leaves the old users in the config.
+        // So apply the user changes too. Read again, because a secret may have been rotated while Xray restarted.
+        var before = EnabledBySecret(oldUsers);
+        var after = EnabledBySecret(await users.GetAllAsync());
+        foreach (var (secret, user) in before)
+            if (!after.ContainsKey(secret)) await runtime.UserRemovedAsync(user);
+        foreach (var (secret, user) in after)
+            if (!before.ContainsKey(secret)) await runtime.UserAddedAsync(user);
         return warning;
+
+        static Dictionary<string, User> EnabledBySecret(List<User> list) =>
+            list.Where(u => u.Enabled).DistinctBy(u => u.Secret).ToDictionary(u => u.Secret);
     }
 
     /// <summary>Admins who are in the backup too stay signed in.</summary>
