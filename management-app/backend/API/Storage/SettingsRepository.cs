@@ -6,30 +6,13 @@ public sealed class AppSettings
 {
     public string? XrayActiveProfile { get; set; }
     public string? DomainOverride { get; set; }
-
-    /// <summary>Checks a domain override. Blank input is valid and gives null, meaning no override.</summary>
-    public static bool TryNormalizeDomain(string? input, out string? domain)
-    {
-        domain = null;
-        var trimmed = input?.Trim();
-        if (string.IsNullOrEmpty(trimmed)) return true;
-        if (!Uri.TryCreate($"https://{trimmed}", UriKind.Absolute, out var uri)
-            || uri.AbsolutePath != "/"
-            || !string.IsNullOrEmpty(uri.Query)
-            || !string.IsNullOrEmpty(uri.Fragment)
-            || !string.IsNullOrEmpty(uri.UserInfo))
-            return false;
-
-        domain = uri.Authority;
-        return true;
-    }
 }
 
 /// <summary>App-wide settings chosen in the UI, stored in settings.json.</summary>
 public sealed class SettingsRepository(IConfiguration config)
 {
     private readonly string _path = config["Storage:SettingsPath"] ?? "/data/settings.json";
-    internal static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+    private static readonly JsonSerializerOptions _json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private static readonly SemaphoreSlim _lock = new(1, 1);
 
     public async Task<AppSettings> GetAsync()
@@ -56,7 +39,7 @@ public sealed class SettingsRepository(IConfiguration config)
             var tempPath = _path + ".tmp";
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, settings, JsonOptions);
+                await JsonSerializer.SerializeAsync(stream, settings, _json);
             }
             File.Move(tempPath, _path, overwrite: true);
         }
@@ -70,6 +53,6 @@ public sealed class SettingsRepository(IConfiguration config)
     {
         if (!File.Exists(_path)) return new AppSettings();
         await using var stream = File.OpenRead(_path);
-        return await JsonSerializer.DeserializeAsync<AppSettings>(stream, JsonOptions) ?? new AppSettings();
+        return await JsonSerializer.DeserializeAsync<AppSettings>(stream, _json) ?? new AppSettings();
     }
 }

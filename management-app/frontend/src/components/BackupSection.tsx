@@ -5,7 +5,7 @@ import ui from '@/styles/ui.module.css'
 import styles from './SettingsModal.module.css'
 
 const IMPORT_WARNING =
-  'All current users, admins, settings and usage history will be replaced. Everyone, including you, must sign in again with an account from the backup.\n\nIf the backup uses another profile, Xray restarts and connections drop for a few seconds.'
+  'All current users, admins, settings and usage history will be replaced. Admins who are not in the backup are signed out, and passwords change to the ones in the backup.\n\nIf the backup uses another profile, Xray restarts and connections drop for a few seconds.'
 
 function describeImportError(e: unknown): string {
   if (e instanceof ApiError) {
@@ -59,9 +59,9 @@ export function BackupSection({ onImportingChange }: BackupSectionProps) {
     setError(null)
     try {
       const result = await backupApi.import(file)
-      localStorage.removeItem('access_token')
-      alert(`Imported ${plural(result.users, 'user')}, ${plural(result.admins, 'admin')} and ${plural(result.usage_files, 'day')} of usage.${result.warning ? ` ${result.warning}` : ''} Sign in again to continue.`)
-      window.location.href = '/login'
+      alert(`Imported ${plural(result.users, 'user')}, ${plural(result.admins, 'admin')} and ${plural(result.usage_files, 'day')} of usage.${result.warning ? ` ${result.warning}` : ''}`)
+      // Loads the imported data. Goes to the login page if this admin isn't in the backup.
+      window.location.reload()
     } catch (e) {
       setError(describeImportError(e))
       setBusy(null)

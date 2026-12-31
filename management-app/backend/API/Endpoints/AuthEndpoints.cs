@@ -65,9 +65,9 @@ public static class AuthEndpoints
                     return Results.Unauthorized();
                 }
 
-                var access = tokens.CreateAccessToken(admin.Username, admin.Role, admin.SessionStamp);
+                var access = tokens.CreateAccessToken(admin.Username, admin.Role);
                 var (refresh, expiry) = tokens.CreateRefreshToken();
-                if (!await admins.AddRefreshTokenAsync(admin, new() { Token = refresh, Expiry = expiry }, revokeToken: null))
+                if (!await admins.AddRefreshTokenAsync(admin.Username, new() { Token = refresh, Expiry = expiry }, revokeToken: null))
                 {
                     logger.LogWarning("Admin {Username} was removed during login", admin.Username);
                     return Results.Unauthorized();
@@ -94,9 +94,9 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
             }
 
-            var access = tokens.CreateAccessToken(admin.Username, admin.Role, admin.SessionStamp);
+            var access = tokens.CreateAccessToken(admin.Username, admin.Role);
             var (refresh, expiry) = tokens.CreateRefreshToken();
-            if (!await admins.AddRefreshTokenAsync(admin, new() { Token = refresh, Expiry = expiry }, revokeToken: refreshToken))
+            if (!await admins.AddRefreshTokenAsync(admin.Username, new() { Token = refresh, Expiry = expiry }, revokeToken: refreshToken))
             {
                 logger.LogWarning("Admin {Username} was removed during refresh", admin.Username);
                 return Results.Unauthorized();

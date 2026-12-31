@@ -20,16 +20,6 @@ public class UsageRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task InterruptedImport_BringsTheHistoryBack()
-    {
-        // The process stopped after the live folder was moved aside and before the new one took its place.
-        Directory.CreateDirectory(_tempDir + ".previous");
-        await File.WriteAllTextAsync(Path.Combine(_tempDir + ".previous", "20260901.csv"), "u1,2026-09-01,0,0,600\n");
-
-        Assert.Equal("u1", Assert.Single(await CreateRepo().GetAllAsync()).UserId);
-    }
-
-    [Fact]
     public async Task AppendAndGetAll_ReturnsAppendedRecords()
     {
         var repo = CreateRepo();

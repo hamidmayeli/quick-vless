@@ -7,7 +7,7 @@ namespace API.Storage;
 public sealed class AdminRepository(IConfiguration config)
 {
     private readonly string _path = config["Storage:AdminsPath"] ?? "/data/admins.json";
-    internal static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions _json = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -71,13 +71,12 @@ public sealed class AdminRepository(IConfiguration config)
             return (admin, true);
         });
 
-    /// <summary>Stores a refresh token, dropping expired ones and <paramref name="revokeToken"/>. Returns false when the admin no longer exists,
-    /// or an import ended all sessions after <paramref name="checkedAdmin"/> was read and its credentials checked.</summary>
-    public Task<bool> AddRefreshTokenAsync(Admin checkedAdmin, RefreshTokenEntry entry, string? revokeToken) =>
+    /// <summary>Stores a refresh token, dropping expired ones and <paramref name="revokeToken"/>. Returns false when the admin no longer exists.</summary>
+    public Task<bool> AddRefreshTokenAsync(string username, RefreshTokenEntry entry, string? revokeToken) =>
         MutateAsync(admins =>
         {
-            var admin = Find(admins, checkedAdmin.Username);
-            if (admin is null || admin.SessionStamp != checkedAdmin.SessionStamp) return (false, false);
+            var admin = Find(admins, username);
+            if (admin is null) return (false, false);
             admin.RefreshTokens.RemoveAll(rt => rt.Expiry <= DateTime.UtcNow || rt.Token == revokeToken);
             admin.RefreshTokens.Add(entry);
             return (true, true);
@@ -102,22 +101,6 @@ public sealed class AdminRepository(IConfiguration config)
             return (admins[0].Username, true);
         });
 
-    /// <summary>Replaces every admin. Returns the previous ones.</summary>
-    public async Task<List<Admin>> ReplaceAllAsync(List<Admin> admins)
-    {
-        await _lock.WaitAsync();
-        try
-        {
-            var previous = await ReadAllAsync();
-            await SaveAllAsync(admins);
-            return previous;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
-
     private async Task<T> MutateAsync<T>(Func<List<Admin>, (T Result, bool Changed)> mutate)
     {
         await _lock.WaitAsync();
@@ -138,7 +121,7 @@ public sealed class AdminRepository(IConfiguration config)
     {
         if (!File.Exists(_path)) return [];
         await using var stream = File.OpenRead(_path);
-        return await JsonSerializer.DeserializeAsync<List<Admin>>(stream, JsonOptions) ?? [];
+        return await JsonSerializer.DeserializeAsync<List<Admin>>(stream, _json) ?? [];
     }
 
     // Writes to a temp file and swaps it in, so a crash mid-write never leaves a truncated admins.json.
@@ -148,7 +131,7 @@ public sealed class AdminRepository(IConfiguration config)
         var tempPath = _path + ".tmp";
         await using (var stream = File.Create(tempPath))
         {
-            await JsonSerializer.SerializeAsync(stream, admins, JsonOptions);
+            await JsonSerializer.SerializeAsync(stream, admins, _json);
         }
         File.Move(tempPath, _path, overwrite: true);
     }

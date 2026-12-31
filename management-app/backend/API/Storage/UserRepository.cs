@@ -6,53 +6,24 @@ namespace API.Storage;
 public sealed class UserRepository(IConfiguration config)
 {
     private readonly string _path = config["Storage:UsersPath"] ?? "/data/users.json";
-    internal static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+    private static readonly JsonSerializerOptions _json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private static readonly SemaphoreSlim _lock = new(1, 1);
 
     public async Task<List<User>> GetAllAsync()
     {
         if (!File.Exists(_path)) return [];
         await using var stream = File.OpenRead(_path);
-        var users = await JsonSerializer.DeserializeAsync<List<User>>(stream, JsonOptions) ?? [];
+        var users = await JsonSerializer.DeserializeAsync<List<User>>(stream, _json) ?? [];
         NormalizeOwners(users);
         return users;
     }
 
-    /// <summary>Like <see cref="GetAllAsync"/>, but never overlaps a change that is still being saved.</summary>
-    public async Task<List<User>> GetAllLockedAsync()
-    {
-        await _lock.WaitAsync();
-        try
-        {
-            return await GetAllAsync();
-        }
-        finally { _lock.Release(); }
-    }
-
-    /// <summary>Replaces every user. Returns the previous ones.</summary>
-    public async Task<List<User>> ReplaceAllAsync(List<User> users)
-    {
-        await _lock.WaitAsync();
-        try
-        {
-            var previous = await GetAllAsync();
-            await SaveAllAsync(users);
-            return previous;
-        }
-        finally { _lock.Release(); }
-    }
-
-    // Writes to a temp file and swaps it in, so a failed write never leaves a truncated users.json.
     public async Task SaveAllAsync(List<User> users)
     {
         NormalizeOwners(users);
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var tempPath = _path + ".tmp";
-        await using (var stream = File.Create(tempPath))
-        {
-            await JsonSerializer.SerializeAsync(stream, users, JsonOptions);
-        }
-        File.Move(tempPath, _path, overwrite: true);
+        await using var stream = File.Create(_path);
+        await JsonSerializer.SerializeAsync(stream, users, _json);
     }
 
     public async Task<User?> GetByIdAsync(string id)

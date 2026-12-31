@@ -282,23 +282,6 @@ public sealed class XrayRuntimeTests : IDisposable
     }
 
     [Fact]
-    public async Task UserChange_OvertakenByAnImport_DoesNotAddTheStaleUser()
-    {
-        var runtime = CreateRuntime();
-        await runtime.InitializeAsync();
-        var alice = await AddUserAsync("alice");
-        var bob = await AddUserAsync("bob");
-        await _users.ReplaceAllAsync([new User { Id = bob.Id, Name = "bob", Secret = "imported", Enabled = true }]);
-        _xray.Calls.Clear();
-
-        await runtime.UserAddedAsync(alice);
-        await runtime.UserUpdatedAsync(bob, wasEnabled: false);
-        await runtime.SecretRotatedAsync(bob, "older");
-
-        Assert.DoesNotContain(_xray.Calls, c => c.Op == "add");
-    }
-
-    [Fact]
     public async Task UserChange_DoesNotTouchTheStructureHash()
     {
         var runtime = CreateRuntime();

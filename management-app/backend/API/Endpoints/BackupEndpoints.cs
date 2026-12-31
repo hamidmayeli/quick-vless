@@ -27,18 +27,18 @@ public static class BackupEndpoints
         // The request body is the zip itself.
         group.MapPost("/", async (HttpContext context, ClaimsPrincipal me, BackupService backup, ILogger<Log> logger) =>
         {
-            var result = await backup.ImportAsync(context.Request.Body, context.RequestAborted);
-            if (result.Status != ImportStatus.Imported)
+            try
             {
-                logger.LogWarning("POST /backup — import by {Actor} refused: {Error}", me.GetUsername(), result.Error);
-                var error = new { error = result.Error };
-                return result.Status == ImportStatus.Busy ? Results.Conflict(error) : Results.BadRequest(error);
+                var result = await backup.ImportAsync(context.Request.Body, context.RequestAborted);
+                logger.LogInformation("POST /backup — {Actor} imported {Users} users, {Admins} admins and {UsageFiles} usage files. Warning: {Warning}",
+                    me.GetUsername(), result.Users, result.Admins, result.UsageFiles, result.Warning);
+                return Results.Ok(result);
             }
-            logger.LogInformation("POST /backup — {Actor} imported {Users} users, {Admins} admins and {UsageFiles} usage files",
-                me.GetUsername(), result.Users, result.Admins, result.UsageFiles);
-            return Results.Ok(new ImportResponse(result.Users, result.Admins, result.UsageFiles, result.Warning));
+            catch (InvalidDataException ex)
+            {
+                logger.LogWarning("POST /backup — import by {Actor} refused: {Error}", me.GetUsername(), ex.Message);
+                return Results.BadRequest(new { error = ex.Message });
+            }
         }).WithMetadata(new RequestSizeLimitAttribute(BackupService.MaxUploadBytes));
     }
-
-    public record ImportResponse(int Users, int Admins, int UsageFiles, string? Warning);
 }

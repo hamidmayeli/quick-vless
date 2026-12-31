@@ -16,8 +16,6 @@ public sealed class Admin
     public string? PasswordHash { get; set; }
     public string? PasswordSalt { get; set; }
     public List<RefreshTokenEntry> RefreshTokens { get; set; } = [];
-    // Access tokens carry this value and stop working when it changes. Null until an import first ends all sessions.
-    public string? SessionStamp { get; set; }
 
     [JsonIgnore]
     public bool IsPending => PasswordHash is null;

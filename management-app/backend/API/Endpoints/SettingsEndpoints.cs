@@ -17,10 +17,20 @@ public static class SettingsEndpoints
 
         group.MapPut("/", async (UpdateSettingsRequest request, SettingsRepository settings) =>
         {
-            if (!AppSettings.TryNormalizeDomain(request.DomainOverride, out var domain))
-                return Results.BadRequest(new { error = "Enter a hostname, optionally with a port, without a scheme or path." });
+            var domain = request.DomainOverride?.Trim();
+            if (!string.IsNullOrEmpty(domain))
+            {
+                if (!Uri.TryCreate($"https://{domain}", UriKind.Absolute, out var uri)
+                    || uri.AbsolutePath != "/"
+                    || !string.IsNullOrEmpty(uri.Query)
+                    || !string.IsNullOrEmpty(uri.Fragment)
+                    || !string.IsNullOrEmpty(uri.UserInfo))
+                    return Results.BadRequest(new { error = "Enter a hostname, optionally with a port, without a scheme or path." });
 
-            await settings.UpdateAsync(current => current.DomainOverride = domain);
+                domain = uri.Authority;
+            }
+
+            await settings.UpdateAsync(current => current.DomainOverride = string.IsNullOrEmpty(domain) ? null : domain);
             return Results.Ok(new SettingsResponse(domain));
         }).RequireAuthorization(AdminRoles.SuperAdminPolicy);
     }

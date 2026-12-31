@@ -137,7 +137,7 @@ public sealed class BackupIntegrationTests : IDisposable
         Assert.Equal(1, SessionCount(await File.ReadAllTextAsync(DataFile("admins.json"))));
 
         static int SessionCount(string admins) =>
-            JsonDocument.Parse(admins).RootElement[0].GetProperty("refresh_tokens").GetArrayLength();
+            JsonElement.Parse(admins)[0].GetProperty("refresh_tokens").GetArrayLength();
     }
 
     [Fact]
@@ -164,38 +164,26 @@ public sealed class BackupIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_EndsEverySession()
+    public async Task Import_AdminAlsoInTheBackup_StaysSignedIn()
+    {
+        static string Tokens(string admins) => JsonElement.Parse(admins)[0].GetProperty("refresh_tokens").GetRawText();
+        var before = Tokens(await File.ReadAllTextAsync(DataFile("admins.json")));
+        var zip = Zip(("users.json", Users), ("admins.json", Admins.Replace("root", TestAuth.SuperAdmin.ToUpperInvariant())));
+
+        Assert.Equal(HttpStatusCode.OK, (await ImportAsync(_super, zip)).StatusCode);
+
+        // The current session is kept; the one in the backup is not revived.
+        Assert.Equal(before, Tokens(await File.ReadAllTextAsync(DataFile("admins.json"))));
+        Assert.Equal(HttpStatusCode.OK, (await _super.GetAsync("/api/v1/users")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Import_AdminNotInTheBackup_IsSignedOut()
     {
         await ImportAsync(_super, ValidZip());
 
         Assert.DoesNotContain("old-session", await File.ReadAllTextAsync(DataFile("admins.json")));
-        // "admin" isn't in the backup, so its access token stops working.
         Assert.Equal(HttpStatusCode.Unauthorized, (await _super.GetAsync("/api/v1/users")).StatusCode);
-    }
-
-    [Fact]
-    public async Task Import_EndsTheSessionsOfAdminsWhoAreInTheBackupToo()
-    {
-        var zip = await _super.GetByteArrayAsync(BackupUrl);
-
-        Assert.Equal(HttpStatusCode.OK, (await ImportAsync(_super, zip)).StatusCode);
-
-        Assert.Equal(HttpStatusCode.Unauthorized, (await _super.GetAsync("/api/v1/users")).StatusCode);
-        var again = await TestAuth.CreateSuperAdminClientAsync(_factory);
-        Assert.Equal(HttpStatusCode.OK, (await again.GetAsync("/api/v1/users")).StatusCode);
-    }
-
-    [Fact]
-    public async Task Import_DuringALogin_DoesNotLeaveThatLoginASession()
-    {
-        var admins = _factory.Services.GetRequiredService<API.Storage.AdminRepository>();
-        var checkedBefore = (await admins.GetByUsernameAsync(TestAuth.SuperAdmin))!;
-        await ImportAsync(_super, await _super.GetByteArrayAsync(BackupUrl));
-
-        var added = await admins.AddRefreshTokenAsync(checkedBefore,
-            new RefreshTokenEntry { Token = "late", Expiry = DateTime.UtcNow.AddDays(1) }, revokeToken: null);
-
-        Assert.False(added);
     }
 
     [Fact]
@@ -206,53 +194,6 @@ public sealed class BackupIntegrationTests : IDisposable
         var response = await ImportAsync(_super, await _super.GetByteArrayAsync(BackupUrl));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task Import_ConfigRejectedByXray_NeverTouchesTheFiles()
-    {
-        await CreateEnabledUserAsync("Current");
-        string? usersDuringTest = null;
-        _tester.OnTest = () => usersDuringTest = File.ReadAllText(DataFile("users.json"));
-        _tester.Result = new XrayConfigTestResult(false, "bad");
-
-        await ImportAsync(_super, ValidZip());
-
-        // A user added while Xray checks the config must not be rolled back with the import.
-        Assert.Contains("Current", usersDuringTest);
-    }
-
-    [Fact]
-    public async Task Import_WritingAFileFails_PutsEverythingBack()
-    {
-        var current = await CreateEnabledUserAsync("Current");
-        _factory.SeedFile("usage_history/20260815.csv", "current usage\n");
-        var admins = await File.ReadAllTextAsync(DataFile("admins.json"));
-        var runtime = RuntimeConfig();
-        // A folder in its place makes writing settings.json, the last file, fail.
-        File.Delete(DataFile("settings.json"));
-        Directory.CreateDirectory(DataFile("settings.json"));
-
-        await Record.ExceptionAsync(() => ImportAsync(_super, ZipWithSettings(Settings(TestProfiles.Reality))));
-
-        Assert.Contains(current.Secret, await File.ReadAllTextAsync(DataFile("users.json")));
-        Assert.Equal(admins, await File.ReadAllTextAsync(DataFile("admins.json")));
-        Assert.True(File.Exists(DataFile("usage_history/20260815.csv")));
-        Assert.Equal(runtime, RuntimeConfig());
-    }
-
-    [Fact]
-    public async Task Import_WhileAnotherIsRunning_IsRefused()
-    {
-        var backup = _factory.Services.GetRequiredService<BackupService>();
-        var upload = new System.IO.Pipelines.Pipe();
-        var first = backup.ImportAsync(upload.Reader.AsStream());
-
-        var second = await ImportAsync(_super, ValidZip());
-
-        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
-        await upload.Writer.CompleteAsync();
-        Assert.Equal(ImportStatus.Invalid, (await first).Status);
     }
 
     [Fact]
@@ -289,30 +230,6 @@ public sealed class BackupIntegrationTests : IDisposable
         var super = await TestAuth.CreateSuperAdminClientAsync(_factory);
         var users = await super.GetFromJsonAsync<JsonElement>("/api/v1/users");
         Assert.Equal("Kept", Assert.Single(users.EnumerateArray()).GetProperty("name").GetString());
-    }
-
-    [Fact]
-    public async Task Import_ConfigRejectedByXray_PutsEverythingBack()
-    {
-        var current = await CreateEnabledUserAsync("Current");
-        _factory.SeedFile("usage_history/20260815.csv", "current usage\n");
-        var users = await File.ReadAllTextAsync(DataFile("users.json"));
-        var admins = await File.ReadAllTextAsync(DataFile("admins.json"));
-        var runtime = RuntimeConfig();
-        _xray.Calls.Clear();
-        _tester.Result = new XrayConfigTestResult(false, "Failed to start: bad client");
-
-        var response = await ImportAsync(_super, ValidZip());
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("bad client", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
-        Assert.Equal(users, await File.ReadAllTextAsync(DataFile("users.json")));
-        Assert.Equal(admins, await File.ReadAllTextAsync(DataFile("admins.json")));
-        Assert.Equal("20260815.csv", Path.GetFileName(Assert.Single(Directory.GetFiles(DataFile("usage_history")))));
-        Assert.Single(Directory.GetDirectories(_factory.DataDir, "usage_history*"));
-        Assert.Equal(runtime, RuntimeConfig());
-        Assert.Contains(current.Secret, runtime);
-        Assert.Empty(_xray.Calls);
     }
 
     private static byte[] ZipWithSettings(string settings) =>
@@ -373,93 +290,38 @@ public sealed class BackupIntegrationTests : IDisposable
         Assert.Contains("domain override", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
     }
 
-    private CustomWebApplicationFactory CreateFactoryWith(FakeRestartMonitor monitor, string? defaultProfile = null)
-    {
-        var factory = CreateFactory().WithProfiles(defaultProfile);
-        var fakes = factory.TestServices!;
-        factory.TestServices = services => { fakes(services); services.AddSingleton<IXrayRestartMonitor>(monitor); };
-        return factory;
-    }
-
     [Fact]
-    public async Task Import_WhileXrayRestarts_NothingIsReplacedYet()
+    public async Task Import_ProfileRejectedByXray_KeepsTheCurrentOneAndWarns()
     {
-        var monitor = new FakeRestartMonitor();
-        using var factory = CreateFactoryWith(monitor);
-        var super = await TestAuth.CreateSuperAdminClientAsync(factory);
-        monitor.Rejected = true;
-        HttpStatusCode? during = null;
-        monitor.OnWait = async () =>
-        {
-            monitor.OnWait = null;
-            // The importing admin's page keeps working, so it can show how the import ends.
-            during = (await super.GetAsync("/api/v1/users")).StatusCode;
-            await factory.Services.GetRequiredService<API.Storage.UserRepository>()
-                .AddAsync(new User { Id = "new", Name = "AddedMeanwhile", Secret = SecretB });
-        };
+        _tester.Result = new XrayConfigTestResult(false, "Failed to start: bad inbound");
 
-        await ImportAsync(super, ZipWithSettings(Settings(TestProfiles.WebSocket)));
-
-        Assert.Equal(HttpStatusCode.OK, during);
-        Assert.Contains("AddedMeanwhile", await File.ReadAllTextAsync(Path.Combine(factory.DataDir, "users.json")));
-    }
-
-    [Fact]
-    public async Task Import_FailedSwitchWithoutAnEarlierConfig_LeavesNoImportedUsersInTheConfig()
-    {
-        var monitor = new FakeRestartMonitor { Rejected = true };
-        using var factory = CreateFactoryWith(monitor, TestProfiles.Broken);
-        var super = await TestAuth.CreateSuperAdminClientAsync(factory);
-
-        var response = await ImportAsync(super, ZipWithSettings(Settings(TestProfiles.WebSocket)));
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.DoesNotContain(SecretA, await File.ReadAllTextAsync(Path.Combine(factory.RuntimeDir, "config.json")));
-    }
-
-    [Fact]
-    public async Task Import_SwitchedButWritingAFileFails_GoesBackToThePreviousProfile()
-    {
-        var runtime = RuntimeConfig();
-        File.Delete(DataFile("settings.json"));
-        Directory.CreateDirectory(DataFile("settings.json"));
-
-        await Record.ExceptionAsync(() => ImportAsync(_super, ZipWithSettings(Settings(TestProfiles.WebSocket))));
-
-        Assert.Equal(runtime, RuntimeConfig());
-        var state = await _super.GetFromJsonAsync<JsonElement>("/api/v1/xray/profiles");
-        Assert.Equal(TestProfiles.Reality, state.GetProperty("active").GetString());
-    }
-
-    [Fact]
-    public async Task Import_XrayDoesNotRestartWithTheNewProfile_PutsEverythingBack()
-    {
-        var monitor = new FakeRestartMonitor();
-        using var factory = CreateFactoryWith(monitor);
-        var super = await TestAuth.CreateSuperAdminClientAsync(factory);
-        string Read(string path) => File.ReadAllText(Path.Combine(factory.DataDir, path));
-        string[] files = ["admins.json", "settings.json", "xray-runtime/config.json", "xray-runtime/structure.sha256"];
-        var before = files.Select(Read).ToArray();
-        monitor.Rejected = true;
-
-        var response = await ImportAsync(super, ZipWithSettings(Settings(TestProfiles.WebSocket)));
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("did not confirm", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
-        Assert.Equal(before, files.Select(Read).ToArray());
-        // This server had no users yet, so the file must not even have been created.
-        Assert.False(File.Exists(Path.Combine(factory.DataDir, "users.json")));
-    }
-
-    [Fact]
-    public async Task Import_AdminsFromBeforeRolesExisted_PromotesTheFirst()
-    {
-        var admins = """[{ "username": "root", "password_hash": "aGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg=", "password_salt": "c2FsdA==" }]""";
-
-        var response = await ImportAsync(_super, Zip(("users.json", "[]"), ("admins.json", admins)));
+        var response = await ImportAsync(_super, ZipWithSettings(Settings(TestProfiles.WebSocket)));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("super_admin", await File.ReadAllTextAsync(DataFile("admins.json")));
+        Assert.Contains("bad inbound", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("warning").GetString());
+        Assert.Contains("\"vless-in\"", RuntimeConfig());
+        Assert.Contains(SecretA, RuntimeConfig());
+    }
+
+    [Fact]
+    public async Task Import_XrayDoesNotRestartWithTheNewProfile_RollsBackTheProfileAndWarns()
+    {
+        var monitor = new FakeRestartMonitor();
+        using var factory = CreateFactory().WithProfiles();
+        var fakes = factory.TestServices!;
+        factory.TestServices = services => { fakes(services); services.AddSingleton<IXrayRestartMonitor>(monitor); };
+        var super = await TestAuth.CreateSuperAdminClientAsync(factory);
+        monitor.Rejected = true;
+
+        var response = await ImportAsync(super, ZipWithSettings(Settings(TestProfiles.WebSocket)));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("did not confirm", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("warning").GetString());
+        Assert.Contains(TestProfiles.Reality, await File.ReadAllTextAsync(Path.Combine(factory.DataDir, "settings.json")));
+        // The rollback restores the config from before the import, so the imported users must be put in again.
+        var config = await File.ReadAllTextAsync(Path.Combine(factory.RuntimeDir, "config.json"));
+        Assert.Contains("\"vless-in\"", config);
+        Assert.Contains(SecretA, config);
     }
 
     [Fact]
@@ -485,6 +347,7 @@ public sealed class BackupIntegrationTests : IDisposable
         { "invalid password", Users, """[{ "username": "root", "role": "super_admin", "password_hash": "h", "password_salt": "s" }]""", null },
         // An empty or pending super admin would let the next visitor take the server over.
         { "super admin with a password", Users, "[]", null },
+        { "super admin with a password", Users, """[{ "username": "root", "password_hash": "aGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg=", "password_salt": "c2FsdA==" }]""", null },
         { "super admin with a password", Users, """[{ "username": "root", "role": "super_admin" }]""", null },
         { "without a username", Users, """[{ "username": " ", "role": "super_admin", "password_hash": "aGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg=", "password_salt": "c2FsdA==" }]""", null },
         { "same username", Users, """[{ "username": "root", "role": "super_admin", "password_hash": "aGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg=", "password_salt": "c2FsdA==" }, { "username": "ROOT" }]""", null },
@@ -561,24 +424,14 @@ public sealed class BackupIntegrationTests : IDisposable
     {
         public bool Rejected { get; set; }
         public bool IsEnabled => true;
-        public Func<Task>? OnWait { get; set; }
 
-        public async Task<bool> WaitForAsync(string structureHash, CancellationToken ct = default)
-        {
-            if (OnWait is not null) await OnWait();
-            return !Rejected;
-        }
+        public Task<bool> WaitForAsync(string structureHash, CancellationToken ct = default) => Task.FromResult(!Rejected);
     }
 
     private sealed class FakeConfigTester : IXrayConfigTester
     {
         public XrayConfigTestResult Result { get; set; } = new(true, null);
-        public Action? OnTest { get; set; }
 
-        public Task<XrayConfigTestResult> TestAsync(string configPath, CancellationToken ct = default)
-        {
-            OnTest?.Invoke();
-            return Task.FromResult(Result);
-        }
+        public Task<XrayConfigTestResult> TestAsync(string configPath, CancellationToken ct = default) => Task.FromResult(Result);
     }
 }

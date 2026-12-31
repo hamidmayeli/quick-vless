@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test'
 import { SUPER_ADMIN, apiLogin, authHeader, createActiveAdmin, createUser, deleteAdmin, deleteUser, openAs, uniqueName } from './helpers'
 
 test.describe('Backup', () => {
-  test('export, then import, brings back the exported users and signs out', async ({ page, request }) => {
+  test('export, then import, brings back the exported users and stays signed in', async ({ page, request }) => {
     const token = await apiLogin(request, SUPER_ADMIN)
     const name = uniqueName('backup-user')
     const { id } = await createUser(request, token, name)
@@ -20,11 +20,9 @@ test.describe('Backup', () => {
     page.on('dialog', (dialog) => dialog.accept())
     await page.getByLabel('Backup file').setInputFiles({ name: 'backup.zip', mimeType: 'application/zip', buffer: zip })
 
-    await expect(page).toHaveURL('/login')
-    const newToken = await apiLogin(request, SUPER_ADMIN)
-    const users = await (await request.get('/api/v1/users', { headers: authHeader(newToken) })).json() as { id: string }[]
-    expect(users.map((u) => u.id)).toContain(id)
-    await deleteUser(request, newToken, id)
+    await expect(page.getByText(name).first()).toBeVisible()
+    await expect(page).toHaveURL('/users')
+    await deleteUser(request, token, id)
   })
 
   test('a file that is not a backup is refused', async ({ page }) => {

@@ -1,43 +1,41 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using API.Auth;
 using API.Models;
 using API.Services.Xray;
 using API.Storage;
 
 namespace API.Services;
 
-public enum ImportStatus { Imported, Invalid, Busy }
+public sealed record ImportResult(int Users, int Admins, int UsageFiles, string? Warning);
 
-public sealed record ImportResult(ImportStatus Status, int Users = 0, int Admins = 0, int UsageFiles = 0, string? Error = null, string? Warning = null);
-
-/// <summary>
-/// Exports users.json, admins.json, settings.json and the usage history as one zip, and restores them from such a zip.
-/// An import is all or nothing: the zip is checked before any file is touched, and a failure puts every file back.
-/// </summary>
+/// <summary>Exports users.json, admins.json, settings.json and the usage history as one zip, and restores them from such a zip.</summary>
 public sealed partial class BackupService(
+    IConfiguration config,
     UserRepository users,
     AdminRepository admins,
-    UsageRepository usage,
     SettingsRepository settings,
-    XrayProfileCatalog profiles,
-    XrayRuntime runtime,
-    ILogger<BackupService> logger)
+    XrayRuntime runtime)
 {
     public const long MaxUploadBytes = 256L * 1024 * 1024;
-
-    // The zip's own size says little about what it unpacks to.
-    private const long MaxJsonBytes = 64L * 1024 * 1024;
-    private const long MaxUsageBytes = 2L * 1024 * 1024 * 1024;
+    private const long MaxUnpackedBytes = 2L * 1024 * 1024 * 1024;
 
     private const string UsersEntry = "users.json";
     private const string AdminsEntry = "admins.json";
     private const string SettingsEntry = "settings.json";
     private const string UsageFolder = "usage_history/";
 
-    private readonly SemaphoreSlim _importing = new(1, 1);
+    private static readonly JsonSerializerOptions _json = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
+    };
+
+    private readonly string _adminsPath = config["Storage:AdminsPath"] ?? "/data/admins.json";
+    private readonly string _usageDir = config["Storage:UsageHistoryDir"] ?? "/data/usage_history";
 
     [GeneratedRegex(@"^usage_history/[0-9]{8}\.csv\z")]
     private static partial Regex UsageEntry();
@@ -50,20 +48,18 @@ public sealed partial class BackupService(
         {
             using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
             {
-                await WriteJsonAsync(zip, UsersEntry, await users.GetAllLockedAsync(), UserRepository.JsonOptions, ct);
-                await WriteJsonAsync(zip, AdminsEntry, WithoutSessions(await admins.GetAllAsync()), AdminRepository.JsonOptions, ct);
-                await WriteJsonAsync(zip, SettingsEntry, await settings.GetAsync(), SettingsRepository.JsonOptions, ct);
-                await usage.ReadFilesAsync(async files =>
+                var currentAdmins = await admins.GetAllAsync();
+                // A backup shouldn't hold live logins.
+                foreach (var admin in currentAdmins) admin.RefreshTokens = [];
+
+                await WriteJsonAsync(zip, UsersEntry, await users.GetAllAsync(), ct);
+                await WriteJsonAsync(zip, AdminsEntry, currentAdmins, ct);
+                await WriteJsonAsync(zip, SettingsEntry, await settings.GetAsync(), ct);
+                foreach (var file in UsageFiles())
                 {
-                    foreach (var file in files)
-                    {
-                        var name = UsageFolder + Path.GetFileName(file);
-                        if (!UsageEntry().IsMatch(name)) continue;
-                        await using var source = File.OpenRead(file);
-                        await using var target = zip.CreateEntry(name).Open();
-                        await source.CopyToAsync(target, ct);
-                    }
-                });
+                    var name = UsageFolder + Path.GetFileName(file);
+                    if (UsageEntry().IsMatch(name)) await zip.CreateEntryFromFileAsync(file, name, ct);
+                }
             }
             output.Position = 0;
             return output;
@@ -75,137 +71,88 @@ public sealed partial class BackupService(
         }
     }
 
+    /// <summary>Replaces the data with the contents of the zip. Throws <see cref="InvalidDataException"/>, before changing anything, when the zip is not a valid backup.</summary>
     public async Task<ImportResult> ImportAsync(Stream upload, CancellationToken ct = default)
     {
-        if (!await _importing.WaitAsync(0, ct))
-            return new ImportResult(ImportStatus.Busy, Error: "Another import is in progress.");
+        await using var file = CreateTempFile();
+        await upload.CopyToAsync(file, ct);
+        file.Position = 0;
+
+        using var zip = OpenZip(file);
+        CheckEntries(zip);
+        var newUsers = await ReadJsonAsync<List<User>>(zip, UsersEntry, ct);
+        var newAdmins = await ReadJsonAsync<List<Admin>>(zip, AdminsEntry, ct);
+        var newSettings = zip.GetEntry(SettingsEntry) is null ? null : await ReadJsonAsync<AppSettings>(zip, SettingsEntry, ct);
+        CheckUsers(newUsers);
+        CheckAdmins(newAdmins);
+        if (newSettings is not null) CheckSettings(newSettings);
+
+        var staging = Directory.CreateTempSubdirectory("easy-xray-import-");
         try
         {
-            await using var file = CreateTempFile();
-            await upload.CopyToAsync(file, ct);
-            file.Position = 0;
-            usage.DiscardStaged();
+            // Unpacked before anything is replaced: a damaged zip must not cost the current history.
+            foreach (var entry in zip.Entries.Where(e => UsageEntry().IsMatch(e.FullName)))
+                await entry.ExtractToFileAsync(Path.Combine(staging.FullName, entry.Name), ct);
+            var usageFiles = staging.GetFiles();
 
-            using var zip = OpenZip(file);
-            var entries = FindEntries(zip);
-            var newUsers = await ReadListAsync<User>(entries, UsersEntry, UserRepository.JsonOptions, ct);
-            var newAdmins = await ReadListAsync<Admin>(entries, AdminsEntry, AdminRepository.JsonOptions, ct);
-            var newSettings = entries.ContainsKey(SettingsEntry)
-                ? await ReadJsonAsync<AppSettings>(entries, SettingsEntry, SettingsRepository.JsonOptions, ct)
-                : null;
-            CheckUsers(newUsers);
-            PromoteFirstAdmin(newAdmins);
-            CheckAdmins(newAdmins);
-            var warning = newSettings is null ? null : CheckSettings(newSettings);
-            var usageFiles = await StageUsageAsync(entries.Values, ct);
+            // From here on the import finishes even if the browser disconnects.
+            var oldUsers = await users.GetAllAsync();
+            await users.SaveAllAsync(newUsers);
+            await ReplaceAdminsAsync(newAdmins);
+            ReplaceUsage(usageFiles);
+            if (newSettings is not null) await settings.UpdateAsync(s => s.DomainOverride = newSettings.DomainOverride);
 
-            // From here on the import finishes or is undone, even if the browser disconnects.
-            var error = await ReplaceFilesAsync(newUsers, WithNewSessionStamps(WithoutSessions(newAdmins)), newSettings);
-            if (error is not null) return new ImportResult(ImportStatus.Invalid, Error: error);
-            return new ImportResult(ImportStatus.Imported, newUsers.Count, newAdmins.Count, usageFiles, Warning: warning);
-        }
-        catch (InvalidDataException ex)
-        {
-            return new ImportResult(ImportStatus.Invalid, Error: ex.Message);
+            var warning = await RegenerateXrayConfigAsync(newSettings?.XrayActiveProfile, oldUsers, newUsers);
+            return new ImportResult(newUsers.Count, newAdmins.Count, usageFiles.Length, warning);
         }
         finally
         {
-            try
+            staging.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Activates the backup's profile, or the current one again. Returns a warning when that failed and the current profile was kept.</summary>
+    private async Task<string?> RegenerateXrayConfigAsync(string? backupProfile, List<User> oldUsers, List<User> newUsers)
+    {
+        string? warning = null;
+        if ((backupProfile ?? runtime.SelectedProfile) is { } profile)
+        {
+            var result = await runtime.ActivateAsync(profile); // Also saves the profile in settings.json.
+            if (result.Status != ActivationStatus.Activated)
             {
-                usage.DiscardStaged();
+                var reason = result.Message ?? (result.Errors is { } errors ? string.Join(" ", errors) : "It does not exist on this server.");
+                warning = $"The profile \"{profile}\" could not be activated: {reason}";
             }
-            catch (IOException ex)
-            {
-                logger.LogWarning(ex, "Could not remove the import's temporary usage files");
-            }
-            _importing.Release();
         }
+
+        // Activating a profile Xray already runs only rewrites the file. Xray isn't restarted, so tell it which users changed.
+        var kept = newUsers.Where(u => u.Enabled).Select(u => u.Secret).ToHashSet();
+        foreach (var user in oldUsers.Where(u => u.Enabled && !kept.Contains(u.Secret)))
+            await runtime.UserRemovedAsync(user);
+        // Adds every enabled user. Also covers legacy mode and a failed activation, where the config still has the old users.
+        await runtime.InitializeAsync();
+        return warning;
     }
 
-    private async Task<string?> ReplaceFilesAsync(List<User> newUsers, List<Admin> newAdmins, AppSettings? newSettings)
+    /// <summary>Admins who are in the backup too stay signed in.</summary>
+    private async Task ReplaceAdminsAsync(List<Admin> newAdmins)
     {
-        var undo = new Stack<Func<Task>>();
-        var undone = true;
-        var error = await runtime.ReplaceDataAsync(
-            newUsers,
-            newSettings?.XrayActiveProfile,
-            replaceFiles: async () =>
-            {
-                var oldUsers = await users.ReplaceAllAsync(newUsers);
-                undo.Push(() => users.ReplaceAllAsync(oldUsers));
-                usage.DiscardPrevious();
-                await usage.SwapInStagedAsync();
-                undo.Push(usage.SwapBackAsync);
-                var oldAdmins = await admins.ReplaceAllAsync(newAdmins);
-                undo.Push(() => admins.ReplaceAllAsync(oldAdmins));
-                if (newSettings is null) return;
-                var oldSettings = await settings.GetAsync();
-                // A backup without a usable profile keeps the one this server runs.
-                newSettings.XrayActiveProfile ??= oldSettings.XrayActiveProfile;
-                await SaveSettingsAsync(newSettings);
-                undo.Push(() => SaveSettingsAsync(oldSettings));
-            },
-            restoreFiles: async () =>
-            {
-                while (undo.TryPop(out var step))
-                {
-                    try
-                    {
-                        await step();
-                    }
-                    catch (Exception ex)
-                    {
-                        // Keep going: the other files can still be put back.
-                        undone = false;
-                        logger.LogError(ex, "Could not undo part of a failed import. The previous usage history may still be next to the live folder, with the suffix .previous");
-                    }
-                }
-            });
-        try
-        {
-            // Kept when an undo step failed: it may be the only copy.
-            if (undone) usage.DiscardPrevious();
-        }
-        catch (IOException ex)
-        {
-            logger.LogWarning(ex, "Could not remove the previous usage files");
-        }
-        return error;
+        var sessions = (await admins.GetAllAsync()).ToDictionary(a => a.Username, a => a.RefreshTokens, StringComparer.OrdinalIgnoreCase);
+        foreach (var admin in newAdmins) admin.RefreshTokens = sessions.GetValueOrDefault(admin.Username) ?? [];
+
+        var tempPath = _adminsPath + ".import";
+        await File.WriteAllTextAsync(tempPath, JsonSerializer.Serialize(newAdmins, _json));
+        File.Move(tempPath, _adminsPath, overwrite: true);
     }
 
-    private Task SaveSettingsAsync(AppSettings values) =>
-        settings.UpdateAsync(s => (s.XrayActiveProfile, s.DomainOverride) = (values.XrayActiveProfile, values.DomainOverride));
-
-    /// <summary>
-    /// Profiles are folders on the server and not part of the backup, so another server may not have the one it names.
-    /// That profile is then cleared and a warning returned, rather than refusing the whole backup.
-    /// </summary>
-    private string? CheckSettings(AppSettings values)
+    private void ReplaceUsage(FileInfo[] newFiles)
     {
-        if (!AppSettings.TryNormalizeDomain(values.DomainOverride, out var domain))
-            throw new InvalidDataException($"{SettingsEntry} contains an invalid domain override.");
-        values.DomainOverride = domain;
-
-        var profile = values.XrayActiveProfile;
-        if (profile is null || (runtime.IsProfileMode && profiles.Find(profile) is { IsValid: true })) return null;
-        values.XrayActiveProfile = null;
-        return $"The backup's profile \"{profile}\" can't be used on this server, so the active profile was not changed.";
+        Directory.CreateDirectory(_usageDir);
+        foreach (var file in UsageFiles()) File.Delete(file);
+        foreach (var file in newFiles) file.MoveTo(Path.Combine(_usageDir, file.Name), overwrite: true);
     }
 
-    private async Task<int> StageUsageAsync(IEnumerable<ZipArchiveEntry> entries, CancellationToken ct)
-    {
-        var dir = usage.CreateStagingDirectory();
-        var count = 0;
-        var remaining = MaxUsageBytes;
-        foreach (var entry in entries.Where(e => UsageEntry().IsMatch(e.FullName)))
-        {
-            // The name was checked against a strict pattern, so it can't point outside the folder.
-            await using var target = File.Create(Path.Combine(dir, entry.Name));
-            remaining -= await CopyLimitedAsync(entry, target, remaining, ct);
-            count++;
-        }
-        return count;
-    }
+    private string[] UsageFiles() => Directory.Exists(_usageDir) ? Directory.GetFiles(_usageDir, "*.csv") : [];
 
     private static ZipArchive OpenZip(Stream file)
     {
@@ -219,40 +166,25 @@ public sealed partial class BackupService(
         }
     }
 
-    private static Dictionary<string, ZipArchiveEntry> FindEntries(ZipArchive zip)
+    private static void CheckEntries(ZipArchive zip)
     {
-        var entries = new Dictionary<string, ZipArchiveEntry>();
-        foreach (var entry in zip.Entries)
+        var names = new HashSet<string>();
+        foreach (var name in zip.Entries.Select(e => e.FullName))
         {
-            var name = entry.FullName;
-            if (name == UsageFolder) continue;
-            if (name is not (UsersEntry or AdminsEntry or SettingsEntry) && !UsageEntry().IsMatch(name))
+            if (name is not (UsersEntry or AdminsEntry or SettingsEntry or UsageFolder) && !UsageEntry().IsMatch(name))
                 throw new InvalidDataException($"Unexpected file in the backup: {name}");
-            if (!entries.TryAdd(name, entry))
-                throw new InvalidDataException($"The backup contains {name} more than once.");
+            if (!names.Add(name)) throw new InvalidDataException($"The backup contains {name} more than once.");
         }
-        return entries;
+        if (zip.Entries.Sum(e => e.Length) > MaxUnpackedBytes) throw new InvalidDataException("The backup is too large.");
     }
 
-    private static async Task<List<T>> ReadListAsync<T>(
-        Dictionary<string, ZipArchiveEntry> entries, string name, JsonSerializerOptions options, CancellationToken ct)
+    private static async Task<T> ReadJsonAsync<T>(ZipArchive zip, string name, CancellationToken ct)
     {
-        var items = await ReadJsonAsync<List<T>>(entries, name, options, ct);
-        return items.All(i => i is not null) ? items : throw new InvalidDataException($"{name} is not valid.");
-    }
-
-    private static async Task<T> ReadJsonAsync<T>(
-        Dictionary<string, ZipArchiveEntry> entries, string name, JsonSerializerOptions options, CancellationToken ct)
-    {
-        if (!entries.TryGetValue(name, out var entry))
-            throw new InvalidDataException($"{name} is missing from the backup.");
-
-        using var buffer = new MemoryStream();
-        await CopyLimitedAsync(entry, buffer, MaxJsonBytes, ct);
-        buffer.Position = 0;
+        var entry = zip.GetEntry(name) ?? throw new InvalidDataException($"{name} is missing from the backup.");
+        await using var stream = entry.Open();
         try
         {
-            if (await JsonSerializer.DeserializeAsync<T>(buffer, options, ct) is { } value) return value;
+            if (await JsonSerializer.DeserializeAsync<T>(stream, _json, ct) is { } value) return value;
         }
         catch (JsonException)
         {
@@ -261,27 +193,13 @@ public sealed partial class BackupService(
         throw new InvalidDataException($"{name} is not valid.");
     }
 
-    private static async Task<long> CopyLimitedAsync(ZipArchiveEntry entry, Stream target, long limit, CancellationToken ct)
-    {
-        await using var source = entry.Open();
-        var buffer = new byte[81920];
-        long total = 0;
-        int read;
-        while ((read = await source.ReadAsync(buffer, ct)) > 0)
-        {
-            total += read;
-            if (total > limit) throw new InvalidDataException("The backup is too large.");
-            await target.WriteAsync(buffer.AsMemory(0, read), ct);
-        }
-        return total;
-    }
-
     private static void CheckUsers(List<User> users)
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var secrets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var user in users)
         {
+            if (user is null) throw Bad("is not valid.");
             if (string.IsNullOrWhiteSpace(user.Id)) throw Bad("contains a user without an id.");
             // Blank names are fine: the app lets admins create them, so its own backups contain them.
             if (user.Name is null) throw Bad($"contains a user without a name ({user.Id}).");
@@ -300,48 +218,39 @@ public sealed partial class BackupService(
             || Guid.TryParseExact(secret, "D", out _)
             || Guid.TryParseExact(secret, "N", out _));
 
-    /// <summary>A backup from before roles existed has no super admin; startup promotes the first admin, so do the same.</summary>
-    private static void PromoteFirstAdmin(List<Admin> admins)
-    {
-        if (admins.Count > 0 && admins.All(a => a.Role != AdminRole.SuperAdmin))
-            admins[0].Role = AdminRole.SuperAdmin;
-    }
-
     private static void CheckAdmins(List<Admin> admins)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var admin in admins)
         {
-            if (string.IsNullOrWhiteSpace(admin.Username)) throw new InvalidDataException($"{AdminsEntry} contains an admin without a username.");
-            if (!names.Add(admin.Username)) throw new InvalidDataException($"{AdminsEntry} contains two admins with the same username ({admin.Username}).");
-            if (!admin.IsPending && !TokenService.IsWellFormedHash(admin.PasswordHash, admin.PasswordSalt))
-                throw new InvalidDataException($"{AdminsEntry} contains an invalid password for {admin.Username}.");
+            if (admin is null) throw Bad("is not valid.");
+            if (string.IsNullOrWhiteSpace(admin.Username)) throw Bad("contains an admin without a username.");
+            if (!names.Add(admin.Username)) throw Bad($"contains two admins with the same username ({admin.Username}).");
+            if (!admin.IsPending && !(IsBase64(admin.PasswordHash) && IsBase64(admin.PasswordSalt)))
+                throw Bad($"contains an invalid password for {admin.Username}.");
         }
 
         // Without a password the next person to sign in would become the super admin.
         var supers = admins.Where(a => a.Role == AdminRole.SuperAdmin).ToList();
-        if (supers.Count == 0 || supers.Any(a => a.IsPending))
-            throw new InvalidDataException($"{AdminsEntry} must contain a super admin with a password.");
+        if (supers.Count == 0 || supers.Any(a => a.IsPending)) throw Bad("must contain a super admin with a password.");
+
+        static InvalidDataException Bad(string problem) => new($"{AdminsEntry} {problem}");
+        static bool IsBase64(string? value) =>
+            !string.IsNullOrEmpty(value) && Convert.TryFromBase64String(value, new byte[value.Length], out _);
     }
 
-    /// <summary>Drops refresh tokens: a backup shouldn't hold live logins, and restoring one shouldn't revive old ones.</summary>
-    private static List<Admin> WithoutSessions(List<Admin> admins)
+    private static void CheckSettings(AppSettings values)
     {
-        foreach (var admin in admins) (admin.RefreshTokens, admin.SessionStamp) = ([], null);
-        return admins;
+        // The app stores the override as a normalized host with an optional port.
+        if (values.DomainOverride is not null
+            && !(Uri.TryCreate($"https://{values.DomainOverride}", UriKind.Absolute, out var uri) && uri.Authority == values.DomainOverride))
+            throw new InvalidDataException($"{SettingsEntry} contains an invalid domain override.");
     }
 
-    /// <summary>Makes every access token issued before the import invalid.</summary>
-    private static List<Admin> WithNewSessionStamps(List<Admin> admins)
-    {
-        foreach (var admin in admins) admin.SessionStamp = Guid.NewGuid().ToString("N");
-        return admins;
-    }
-
-    private static async Task WriteJsonAsync<T>(ZipArchive zip, string name, T value, JsonSerializerOptions options, CancellationToken ct)
+    private static async Task WriteJsonAsync<T>(ZipArchive zip, string name, T value, CancellationToken ct)
     {
         await using var stream = zip.CreateEntry(name).Open();
-        await JsonSerializer.SerializeAsync(stream, value, options, ct);
+        await JsonSerializer.SerializeAsync(stream, value, _json, ct);
     }
 
     private static FileStream CreateTempFile()
