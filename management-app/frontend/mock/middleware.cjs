@@ -105,7 +105,7 @@ module.exports = function (req, res, next) {
     return res.end(Buffer.concat([Buffer.from('PK\x05\x06', 'latin1'), Buffer.alloc(18)]))
   }
   if (req.url === '/v1/backup' && req.method === 'POST') {
-    return res.json({ users: 0, admins: 1, usage_files: 0 })
+    return res.json({ users: 0, admins: 1, usage_files: 0, warning: null })
   }
   if (req.method === 'GET' && req.url === '/v1/xray/profiles') {
     return res.json(xrayProfilesState())

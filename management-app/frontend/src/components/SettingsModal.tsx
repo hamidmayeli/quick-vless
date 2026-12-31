@@ -19,6 +19,7 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
   const [savedDomainOverride, setSavedDomainOverride] = useState('')
   const [domainLoaded, setDomainLoaded] = useState(false)
   const [applyingChanges, setApplyingChanges] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [domainError, setDomainError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -55,16 +56,16 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !importing) {
         onClose()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [onClose, importing])
 
   return (
-    <div className={ui.overlay} onClick={onClose} role="presentation">
+    <div className={ui.overlay} onClick={importing ? undefined : onClose} role="presentation">
       <div
         className={`${ui.modal} ${ui.modalSm}`}
         onClick={(e) => e.stopPropagation()}
@@ -77,7 +78,7 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
             <h3 id="settings-dialog-title" className={ui.modalTitle}>Settings</h3>
             <p className={ui.cardSubtitle}>Preferences for this device{isSuperAdmin ? ' and server-wide options' : ''}.</p>
           </div>
-          <button type="button" className={ui.iconBtn} onClick={onClose} aria-label="Close settings">
+          <button type="button" className={ui.iconBtn} onClick={onClose} disabled={importing} aria-label="Close settings">
             <Icon name="x" />
           </button>
         </div>
@@ -142,18 +143,18 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
                   <span className={ui.alertBody}>{domainError}</span>
                 </p>
               )}
-              <BackupSection />
+              <BackupSection onImportingChange={setImporting} />
             </div>
           )}
         </div>
 
         <div className={ui.modalFooter}>
-          <button type="button" className={ui.btn} onClick={onClose}>Cancel</button>
+          <button type="button" className={ui.btn} onClick={onClose} disabled={importing}>Cancel</button>
           <button
             type="button"
             className={ui.btnPrimary}
             onClick={() => void applyChanges()}
-            disabled={applyingChanges || (isSuperAdmin && !domainLoaded)}
+            disabled={applyingChanges || importing || (isSuperAdmin && !domainLoaded)}
           >
             {applyingChanges ? 'Applying…' : 'Apply changes'}
           </button>

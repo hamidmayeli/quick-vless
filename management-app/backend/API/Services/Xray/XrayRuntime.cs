@@ -96,46 +96,74 @@ public sealed class XrayRuntime(
     }
 
     public Task UserAddedAsync(User user) =>
-        ChangeUsersAsync(() => user.Enabled ? AddToXrayAsync(user) : Task.CompletedTask);
+        ChangeUsersAsync(() => user.Enabled ? AddIfCurrentAsync(user) : Task.CompletedTask);
 
     public Task UserRemovedAsync(User user) =>
-        ChangeUsersAsync(() => user.Enabled ? RemoveFromXrayAsync(user.Id, user.Secret) : Task.CompletedTask);
+        ChangeUsersAsync(() => user.Enabled ? RemoveUnlessCurrentAsync(user.Id, user.Secret) : Task.CompletedTask);
 
     public Task UserUpdatedAsync(User user, bool wasEnabled) =>
         ChangeUsersAsync(() => (wasEnabled, user.Enabled) switch
         {
-            (false, true) => AddToXrayAsync(user),
-            (true, false) => RemoveFromXrayAsync(user.Id, user.Secret),
+            (false, true) => AddIfCurrentAsync(user),
+            (true, false) => RemoveUnlessCurrentAsync(user.Id, user.Secret),
             _ => Task.CompletedTask,
         });
 
     public Task SecretRotatedAsync(User user, string oldSecret) =>
         ChangeUsersAsync(async () =>
         {
-            await RemoveFromXrayAsync(user.Id, oldSecret);
-            await AddToXrayAsync(user);
+            await RemoveUnlessCurrentAsync(user.Id, oldSecret);
+            await AddIfCurrentAsync(user);
         });
 
+    // Callers save the user before they get the lock. An import may have replaced users.json in between,
+    // so Xray follows the stored users: otherwise it would keep a secret that is no longer in the file.
+    private async Task AddIfCurrentAsync(User user)
+    {
+        if (await IsCurrentAsync(user.Id, user.Secret)) await AddToXrayAsync(user);
+    }
+
+    private async Task RemoveUnlessCurrentAsync(string userId, string secret)
+    {
+        if (!await IsCurrentAsync(userId, secret)) await RemoveFromXrayAsync(userId, secret);
+    }
+
+    private async Task<bool> IsCurrentAsync(string userId, string secret) =>
+        await users.GetByIdAsync(userId) is { Enabled: true } stored && stored.Secret == secret;
+
     /// <summary>
-    /// Replaces the stored data with <paramref name="replaceFiles"/>, then regenerates the clients of the applied config
-    /// and brings the running Xray in line. Returns Xray's error when it rejects the config; <paramref name="restoreFiles"/>
-    /// has then put the data back and the config is unchanged.
+    /// Has Xray check the config for <paramref name="newUsers"/>, replaces the stored data with
+    /// <paramref name="replaceFiles"/>, then regenerates the Xray config and brings the
+    /// running Xray in line. Xray only restarts when <paramref name="profile"/> names another profile than the selected
+    /// one. Returns an error when the config can't be used; <paramref name="restoreFiles"/> has then put the data back,
+    /// and the previous config is in place.
     /// </summary>
-    public async Task<string?> ReplaceUsersAsync(Func<Task> replaceFiles, Func<Task> restoreFiles)
+    public async Task<string?> ReplaceDataAsync(
+        IReadOnlyList<User> newUsers, string? profile, Func<Task> replaceFiles, Func<Task> restoreFiles)
     {
         await _lock.WaitAsync();
         try
         {
+            var switchTo = options.IsProfileMode && profile != _selectedProfile ? profile : null;
+            // Checked before any file changes, so a rejected import never undoes what others save meanwhile.
+            if (options.IsProfileMode && await TestWithUsersLocked(newUsers, switchTo) is { } rejected) return rejected;
+
             var before = (await users.GetAllAsync()).Where(u => u.Enabled).ToList();
+            var previous = options.IsProfileMode ? RuntimeSnapshot.Capture(options) : null;
+            var (previousInbounds, previousTemplate, previousProfile) = (_inbounds, _template, _selectedProfile);
             string? error;
             try
             {
                 await replaceFiles();
-                error = await RewriteClientsLocked(testFirst: options.IsProfileMode);
+                error = null;
+                if (switchTo is not null) error = DescribeFailure(switchTo, await ActivateLocked(switchTo, CancellationToken.None));
+                else await RewriteClientsLocked();
             }
             catch
             {
                 await restoreFiles();
+                (_inbounds, _template, _selectedProfile) = (previousInbounds, previousTemplate, previousProfile);
+                if (previous is not null) await previous.RestoreAsync(options);
                 throw;
             }
             if (error is not null)
@@ -157,6 +185,38 @@ public sealed class XrayRuntime(
             _lock.Release();
         }
     }
+
+    /// <summary>Tests the config <paramref name="newUsers"/> would give, for the applied profile or for <paramref name="switchTo"/>.</summary>
+    private async Task<string?> TestWithUsersLocked(IReadOnlyList<User> newUsers, string? switchTo)
+    {
+        var enabled = newUsers.Where(u => u.Enabled).ToList();
+        JsonObject? config;
+        if (switchTo is not null)
+        {
+            // A missing or invalid profile is reported by the activation itself.
+            if (catalog.Find(switchTo) is not { IsValid: true } profile) return null;
+            config = XrayRuntimeConfigBuilder.Build(profile.Config!, enabled, options.ApiPort);
+        }
+        else
+        {
+            config = TryReadConfig(options.RuntimeConfigPath);
+            if (config is null) return null;
+            XrayRuntimeConfigBuilder.InjectClients(config, enabled);
+        }
+
+        Directory.CreateDirectory(options.RuntimeDir);
+        await File.WriteAllTextAsync(options.CandidateConfigPath, XrayRuntimeConfigBuilder.Serialize(config));
+        var test = await tester.TestAsync(options.CandidateConfigPath);
+        File.Delete(options.CandidateConfigPath);
+        return test.Passed ? null : $"Xray rejected the generated config: {test.Error}";
+    }
+
+    private static string? DescribeFailure(string profile, ActivationResult result) => result.Status switch
+    {
+        ActivationStatus.Activated => null,
+        ActivationStatus.NotFound => $"The profile \"{profile}\" was not found.",
+        _ => result.Message ?? string.Join(" ", result.Errors ?? []),
+    };
 
     private async Task InitializeProfileModeLocked(CancellationToken ct)
     {
@@ -297,29 +357,19 @@ public sealed class XrayRuntime(
     }
 
     /// <summary>Rewrites the clients of the applied config from users.json. The structure stays the same, so Xray isn't restarted.</summary>
-    /// <returns>Xray's error when <paramref name="testFirst"/> is set and it rejects the config, which is then left as it was.</returns>
-    private async Task<string?> RewriteClientsLocked(bool testFirst = false)
+    private async Task RewriteClientsLocked()
     {
         var path = options.IsProfileMode ? options.RuntimeConfigPath : options.LegacyConfigPath;
         if (TryReadConfig(path) is not { } config)
         {
             logger.LogWarning("Xray config not found at {Path}. Skipping sync.", path);
-            return null;
+            return;
         }
 
         var enabled = (await users.GetAllAsync()).Where(u => u.Enabled).ToList();
         XrayRuntimeConfigBuilder.InjectClients(config, enabled, options.IsProfileMode ? null : options.LegacyInboundTag);
-        var json = XrayRuntimeConfigBuilder.Serialize(config);
-        if (testFirst)
-        {
-            await File.WriteAllTextAsync(options.CandidateConfigPath, json);
-            var test = await tester.TestAsync(options.CandidateConfigPath);
-            File.Delete(options.CandidateConfigPath);
-            if (!test.Passed) return $"Xray rejected the generated config: {test.Error}";
-        }
-        await WriteAtomicAsync(path, json);
+        await WriteAtomicAsync(path, XrayRuntimeConfigBuilder.Serialize(config));
         logger.LogInformation("Xray config synced with {Count} enabled users.", enabled.Count);
-        return null;
     }
 
     private async Task AddToXrayAsync(User user)

@@ -65,7 +65,7 @@ public static class AuthEndpoints
                     return Results.Unauthorized();
                 }
 
-                var access = tokens.CreateAccessToken(admin.Username, admin.Role);
+                var access = tokens.CreateAccessToken(admin.Username, admin.Role, admin.SessionStamp);
                 var (refresh, expiry) = tokens.CreateRefreshToken();
                 if (!await admins.AddRefreshTokenAsync(admin.Username, new() { Token = refresh, Expiry = expiry }, revokeToken: null))
                 {
@@ -94,7 +94,7 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
             }
 
-            var access = tokens.CreateAccessToken(admin.Username, admin.Role);
+            var access = tokens.CreateAccessToken(admin.Username, admin.Role, admin.SessionStamp);
             var (refresh, expiry) = tokens.CreateRefreshToken();
             if (!await admins.AddRefreshTokenAsync(admin.Username, new() { Token = refresh, Expiry = expiry }, revokeToken: refreshToken))
             {

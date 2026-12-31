@@ -16,6 +16,7 @@ export interface ImportSummary {
   users: number
   admins: number
   usage_files: number
+  warning: string | null
 }
 
 export class ApiError extends Error {

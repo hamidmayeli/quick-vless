@@ -68,9 +68,9 @@ If you also restored a data backup (see below), run `docker compose down` from `
 
 ### From the app
 
-As the super admin, open **Settings** and select **Export** to download one zip with the VPN users, the admins, and the usage history. **Import** replaces all three with the contents of such a zip and regenerates the Xray config. If the zip is invalid or Xray rejects the result, nothing changes. After an import every admin has to sign in again, with the accounts and passwords from the backup.
+As the super admin, open **Settings** and select **Export** to download one zip with the VPN users, the admins, the settings (active profile and domain override), and the usage history. **Import** replaces them with the contents of such a zip and regenerates the Xray config. If the backup uses another profile, Xray restarts with it, connections drop briefly, and users must refresh their config URL; if this server does not have that profile, the current one stays active. If the zip is invalid or Xray rejects the result, nothing changes. After an import every admin has to sign in again, with the accounts and passwords from the backup.
 
-The zip contains VPN secrets and password hashes, so store it securely. It does not include the active profile, the domain override, or the configuration files below.
+The zip contains VPN secrets and password hashes, so store it securely. It does not include the profile folders or `.env`; back those up as described below.
 
 ### User data
 

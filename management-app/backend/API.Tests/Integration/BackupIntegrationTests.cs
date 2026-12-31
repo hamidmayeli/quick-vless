@@ -25,7 +25,7 @@ public sealed class BackupIntegrationTests : IDisposable
         ]
         """;
     private const string Admins = """
-        [{ "username": "root", "role": "super_admin", "password_hash": "h", "password_salt": "s",
+        [{ "username": "root", "role": "super_admin", "password_hash": "aGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg=", "password_salt": "c2FsdA==",
            "refresh_tokens": [{ "token": "old-session", "expiry": "2099-01-01T00:00:00Z" }] }]
         """;
     private const string UsageLine = "a,2026-09-01T00:00:00Z,0,0,42\n";
@@ -107,7 +107,7 @@ public sealed class BackupIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task Export_DownloadsUsersAdminsAndUsageHistoryAsOneZip()
+    public async Task Export_DownloadsEveryDataFileAsOneZip()
     {
         var user = await CreateEnabledUserAsync("Alice");
         _factory.SeedFile("usage_history/20260901.csv", UsageLine);
@@ -120,9 +120,10 @@ public sealed class BackupIntegrationTests : IDisposable
         Assert.Matches(@"^easy-xray-backup-\d{8}-\d{6}\.zip$", response.Content.Headers.ContentDisposition?.FileName);
         Assert.True(response.Headers.CacheControl?.NoStore);
         var files = await ReadZipAsync(response);
-        Assert.Equal(["admins.json", "usage_history/20260901.csv", "usage_history/20260902.csv", "users.json"], files.Keys.Order());
+        Assert.Equal(["admins.json", "settings.json", "usage_history/20260901.csv", "usage_history/20260902.csv", "users.json"], files.Keys.Order());
         Assert.Contains(user.Secret, files["users.json"]);
         Assert.Contains("password_hash", files["admins.json"]);
+        Assert.Contains(TestProfiles.Reality, files["settings.json"]);
         Assert.Equal(UsageLine, files["usage_history/20260901.csv"]);
     }
 
@@ -170,6 +171,75 @@ public sealed class BackupIntegrationTests : IDisposable
         Assert.DoesNotContain("old-session", await File.ReadAllTextAsync(DataFile("admins.json")));
         // "admin" isn't in the backup, so its access token stops working.
         Assert.Equal(HttpStatusCode.Unauthorized, (await _super.GetAsync("/api/v1/users")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Import_EndsTheSessionsOfAdminsWhoAreInTheBackupToo()
+    {
+        var zip = await _super.GetByteArrayAsync(BackupUrl);
+
+        Assert.Equal(HttpStatusCode.OK, (await ImportAsync(_super, zip)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _super.GetAsync("/api/v1/users")).StatusCode);
+        var again = await TestAuth.CreateSuperAdminClientAsync(_factory);
+        Assert.Equal(HttpStatusCode.OK, (await again.GetAsync("/api/v1/users")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ExportThenImport_AcceptsAUserWithoutAName()
+    {
+        await CreateEnabledUserAsync("");
+
+        var response = await ImportAsync(_super, await _super.GetByteArrayAsync(BackupUrl));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Import_ConfigRejectedByXray_NeverTouchesTheFiles()
+    {
+        await CreateEnabledUserAsync("Current");
+        string? usersDuringTest = null;
+        _tester.OnTest = () => usersDuringTest = File.ReadAllText(DataFile("users.json"));
+        _tester.Result = new XrayConfigTestResult(false, "bad");
+
+        await ImportAsync(_super, ValidZip());
+
+        // A user added while Xray checks the config must not be rolled back with the import.
+        Assert.Contains("Current", usersDuringTest);
+    }
+
+    [Fact]
+    public async Task Import_WritingAFileFails_PutsEverythingBack()
+    {
+        var current = await CreateEnabledUserAsync("Current");
+        _factory.SeedFile("usage_history/20260815.csv", "current usage\n");
+        var admins = await File.ReadAllTextAsync(DataFile("admins.json"));
+        var runtime = RuntimeConfig();
+        // A folder in its place makes writing settings.json, the last file, fail.
+        File.Delete(DataFile("settings.json"));
+        Directory.CreateDirectory(DataFile("settings.json"));
+
+        await Record.ExceptionAsync(() => ImportAsync(_super, ZipWithSettings(Settings(TestProfiles.Reality))));
+
+        Assert.Contains(current.Secret, await File.ReadAllTextAsync(DataFile("users.json")));
+        Assert.Equal(admins, await File.ReadAllTextAsync(DataFile("admins.json")));
+        Assert.True(File.Exists(DataFile("usage_history/20260815.csv")));
+        Assert.Equal(runtime, RuntimeConfig());
+    }
+
+    [Fact]
+    public async Task Import_WhileAnotherIsRunning_IsRefused()
+    {
+        var backup = _factory.Services.GetRequiredService<BackupService>();
+        var upload = new System.IO.Pipelines.Pipe();
+        var first = backup.ImportAsync(upload.Reader.AsStream());
+
+        var second = await ImportAsync(_super, ValidZip());
+
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        await upload.Writer.CompleteAsync();
+        Assert.Equal(ImportStatus.Invalid, (await first).Status);
     }
 
     [Fact]
@@ -232,10 +302,89 @@ public sealed class BackupIntegrationTests : IDisposable
         Assert.Empty(_xray.Calls);
     }
 
+    private static byte[] ZipWithSettings(string settings) =>
+        Zip(("users.json", Users), ("admins.json", Admins), ("settings.json", settings));
+
+    private static string Settings(string profile) =>
+        $$"""{ "xray_active_profile": "{{profile}}", "domain_override": "vpn.restored.test" }""";
+
+    [Fact]
+    public async Task Import_SwitchesToTheProfileAndDomainFromTheBackup()
+    {
+        var response = await ImportAsync(_super, ZipWithSettings(Settings(TestProfiles.WebSocket)));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(JsonValueKind.Null, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("warning").ValueKind);
+        Assert.Contains("\"vless-cf\"", RuntimeConfig());
+        Assert.Contains(SecretA, RuntimeConfig());
+        var settings = await File.ReadAllTextAsync(DataFile("settings.json"));
+        Assert.Contains(TestProfiles.WebSocket, settings);
+        Assert.Contains("vpn.restored.test", settings);
+        Assert.Contains("type=ws", await _factory.CreateClient().GetStringAsync("/api/v1/config/a"));
+    }
+
+    [Theory]
+    [InlineData("not-on-this-server")]
+    [InlineData(TestProfiles.Broken)]
+    public async Task Import_ProfileNotUsableHere_KeepsTheCurrentOneAndWarns(string profile)
+    {
+        var response = await ImportAsync(_super, ZipWithSettings(Settings(profile)));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(profile, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("warning").GetString());
+        Assert.Contains("\"vless-in\"", RuntimeConfig());
+        Assert.Contains(SecretA, RuntimeConfig());
+        var settings = await File.ReadAllTextAsync(DataFile("settings.json"));
+        Assert.Contains(TestProfiles.Reality, settings);
+        Assert.Contains("vpn.restored.test", settings);
+    }
+
+    [Fact]
+    public async Task Import_WithoutSettings_KeepsTheCurrentSettings()
+    {
+        await _super.PutAsJsonAsync("/api/v1/settings", new { domain_override = "vpn.current.test" });
+
+        await ImportAsync(_super, ValidZip());
+
+        var settings = await File.ReadAllTextAsync(DataFile("settings.json"));
+        Assert.Contains("vpn.current.test", settings);
+        Assert.Contains(TestProfiles.Reality, settings);
+    }
+
+    [Fact]
+    public async Task Import_InvalidDomainOverride_Returns400()
+    {
+        var response = await ImportAsync(_super, ZipWithSettings("""{ "domain_override": "https://evil.test/path" }"""));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("domain override", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Import_XrayDoesNotRestartWithTheNewProfile_PutsEverythingBack()
+    {
+        var monitor = new FakeRestartMonitor();
+        using var factory = CreateFactory().WithProfiles();
+        var fakes = factory.TestServices!;
+        factory.TestServices = services => { fakes(services); services.AddSingleton<IXrayRestartMonitor>(monitor); };
+        var super = await TestAuth.CreateSuperAdminClientAsync(factory);
+        string Read(string path) => File.ReadAllText(Path.Combine(factory.DataDir, path));
+        string[] files = ["admins.json", "settings.json", "xray-runtime/config.json", "xray-runtime/structure.sha256"];
+        var before = files.Select(Read).ToArray();
+        monitor.Rejected = true;
+
+        var response = await ImportAsync(super, ZipWithSettings(Settings(TestProfiles.WebSocket)));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("did not confirm", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Equal(before, files.Select(Read).ToArray());
+        Assert.DoesNotContain(SecretA, Read("users.json"));
+    }
+
     [Fact]
     public async Task Import_AdminsFromBeforeRolesExisted_PromotesTheFirst()
     {
-        var admins = """[{ "username": "root", "password_hash": "h", "password_salt": "s" }]""";
+        var admins = """[{ "username": "root", "password_hash": "aGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg=", "password_salt": "c2FsdA==" }]""";
 
         var response = await ImportAsync(_super, Zip(("users.json", "[]"), ("admins.json", admins)));
 
@@ -263,16 +412,18 @@ public sealed class BackupIntegrationTests : IDisposable
         { "invalid secret", """[{ "id": "a", "name": "x", "secret": "this-is-neither-a-uuid-nor-short-enough" }]""", Admins, null },
         { "same id", $$"""[{ "id": "a", "name": "x", "secret": "{{SecretA}}" }, { "id": "a", "name": "y", "secret": "{{SecretB}}" }]""", Admins, null },
         { "same secret", $$"""[{ "id": "a", "name": "x", "secret": "{{SecretA}}" }, { "id": "b", "name": "y", "secret": "{{SecretA}}" }]""", Admins, null },
+        { "invalid password", Users, """[{ "username": "root", "role": "super_admin", "password_hash": "h", "password_salt": "s" }]""", null },
         // An empty or pending super admin would let the next visitor take the server over.
         { "super admin with a password", Users, "[]", null },
         { "super admin with a password", Users, """[{ "username": "root", "role": "super_admin" }]""", null },
-        { "without a username", Users, """[{ "username": " ", "role": "super_admin", "password_hash": "h", "password_salt": "s" }]""", null },
-        { "same username", Users, """[{ "username": "root", "role": "super_admin", "password_hash": "h", "password_salt": "s" }, { "username": "ROOT" }]""", null },
-        { "Unexpected file", Users, Admins, "settings.json" },
+        { "without a username", Users, """[{ "username": " ", "role": "super_admin", "password_hash": "aGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg=", "password_salt": "c2FsdA==" }]""", null },
+        { "same username", Users, """[{ "username": "root", "role": "super_admin", "password_hash": "aGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg=", "password_salt": "c2FsdA==" }, { "username": "ROOT" }]""", null },
+        { "Unexpected file", Users, Admins, "notes.txt" },
         { "Unexpected file", Users, Admins, "../20260901.csv" },
         { "Unexpected file", Users, Admins, "usage_history/../../evil.csv" },
         { "Unexpected file", Users, Admins, "usage_history/notes.csv" },
         { "more than once", Users, Admins, "users.json" },
+        { "settings.json is not valid", Users, Admins, "settings.json" },
     };
 
     [Theory]
@@ -336,10 +487,22 @@ public sealed class BackupIntegrationTests : IDisposable
         public Task<bool> ProbeAsync() => Task.FromResult(true);
     }
 
+    private sealed class FakeRestartMonitor : IXrayRestartMonitor
+    {
+        public bool Rejected { get; set; }
+        public bool IsEnabled => true;
+        public Task<bool> WaitForAsync(string structureHash, CancellationToken ct = default) => Task.FromResult(!Rejected);
+    }
+
     private sealed class FakeConfigTester : IXrayConfigTester
     {
         public XrayConfigTestResult Result { get; set; } = new(true, null);
+        public Action? OnTest { get; set; }
 
-        public Task<XrayConfigTestResult> TestAsync(string configPath, CancellationToken ct = default) => Task.FromResult(Result);
+        public Task<XrayConfigTestResult> TestAsync(string configPath, CancellationToken ct = default)
+        {
+            OnTest?.Invoke();
+            return Task.FromResult(Result);
+        }
     }
 }

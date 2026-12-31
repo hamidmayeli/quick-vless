@@ -36,9 +36,9 @@ public static class BackupEndpoints
             }
             logger.LogInformation("POST /backup — {Actor} imported {Users} users, {Admins} admins and {UsageFiles} usage files",
                 me.GetUsername(), result.Users, result.Admins, result.UsageFiles);
-            return Results.Ok(new ImportResponse(result.Users, result.Admins, result.UsageFiles));
+            return Results.Ok(new ImportResponse(result.Users, result.Admins, result.UsageFiles, result.Warning));
         }).WithMetadata(new RequestSizeLimitAttribute(BackupService.MaxUploadBytes));
     }
 
-    public record ImportResponse(int Users, int Admins, int UsageFiles);
+    public record ImportResponse(int Users, int Admins, int UsageFiles, string? Warning);
 }

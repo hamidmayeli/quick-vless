@@ -5,7 +5,7 @@ import ui from '@/styles/ui.module.css'
 import styles from './SettingsModal.module.css'
 
 const IMPORT_WARNING =
-  'All current users, admins and usage history will be replaced. Everyone, including you, must sign in again with an account from the backup.'
+  'All current users, admins, settings and usage history will be replaced. Everyone, including you, must sign in again with an account from the backup.\n\nIf the backup uses another profile, Xray restarts and connections drop for a few seconds.'
 
 function describeImportError(e: unknown): string {
   if (e instanceof ApiError) {
@@ -19,7 +19,12 @@ function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
-export function BackupSection() {
+interface BackupSectionProps {
+  /** Lets the dialog stay open while an import runs: its result must be seen. */
+  onImportingChange: (importing: boolean) => void
+}
+
+export function BackupSection({ onImportingChange }: BackupSectionProps) {
   const fileInput = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState<'export' | 'import' | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -50,15 +55,17 @@ export function BackupSection() {
     if (!file || !confirm(`Import ${file.name}?\n\n${IMPORT_WARNING}`)) return
 
     setBusy('import')
+    onImportingChange(true)
     setError(null)
     try {
       const result = await backupApi.import(file)
       localStorage.removeItem('access_token')
-      alert(`Imported ${plural(result.users, 'user')}, ${plural(result.admins, 'admin')} and ${plural(result.usage_files, 'day')} of usage. Sign in again to continue.`)
+      alert(`Imported ${plural(result.users, 'user')}, ${plural(result.admins, 'admin')} and ${plural(result.usage_files, 'day')} of usage.${result.warning ? ` ${result.warning}` : ''} Sign in again to continue.`)
       window.location.href = '/login'
     } catch (e) {
       setError(describeImportError(e))
       setBusy(null)
+      onImportingChange(false)
     }
   }
 
@@ -66,7 +73,7 @@ export function BackupSection() {
     <div className={styles.backup} role="group" aria-label="Backup">
       <span className={styles.settingLabel}>Backup</span>
       <span className={ui.fieldHint}>
-        Users, admins and usage history in one zip. It contains VPN secrets and password hashes, so keep it safe.
+        Users, admins, settings and usage history in one zip. It contains VPN secrets and password hashes, so keep it safe.
       </span>
       <div className={styles.backupActions}>
         <button type="button" className={ui.btn} onClick={() => void handleExport()} disabled={busy !== null}>

@@ -3,9 +3,9 @@ using System.Globalization;
 
 namespace API.Storage;
 
-public sealed class UsageRepository(IConfiguration config)
+public sealed class UsageRepository
 {
-    private readonly string _dir = config["Storage:UsageHistoryDir"] ?? "/data/usage_history";
+    private readonly string _dir;
     // Appends, clean-up and imports all change the folder; only one may at a time.
     private readonly SemaphoreSlim _lock = new(1, 1);
 
@@ -13,6 +13,13 @@ public sealed class UsageRepository(IConfiguration config)
     private string FullDir => Path.TrimEndingDirectorySeparator(Path.GetFullPath(_dir));
     private string StagingDir => FullDir + ".importing";
     private string PreviousDir => FullDir + ".previous";
+
+    public UsageRepository(IConfiguration config)
+    {
+        _dir = config["Storage:UsageHistoryDir"] ?? "/data/usage_history";
+        // An import that was cut off between its two renames left the only copy here.
+        if (!Directory.Exists(FullDir) && Directory.Exists(PreviousDir)) Directory.Move(PreviousDir, FullDir);
+    }
 
     public async Task AppendAsync(UsageRecord record)
     {
@@ -77,11 +84,15 @@ public sealed class UsageRepository(IConfiguration config)
     /// <summary>Undoes <see cref="SwapInStagedAsync"/>.</summary>
     public Task SwapBackAsync() => SwapAsync(PreviousDir, StagingDir);
 
-    /// <summary>Deletes what an import, finished or interrupted, left next to the live folder.</summary>
-    public void DiscardLeftovers()
+    /// <summary>Deletes a staged folder, if any.</summary>
+    public void DiscardStaged() => DeleteIfExists(StagingDir);
+
+    /// <summary>Deletes the history kept for <see cref="SwapBackAsync"/>, if any.</summary>
+    public void DiscardPrevious() => DeleteIfExists(PreviousDir);
+
+    private static void DeleteIfExists(string dir)
     {
-        foreach (var dir in new[] { StagingDir, PreviousDir })
-            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
     }
 
     private async Task SwapAsync(string incoming, string outgoing)
