@@ -7,7 +7,7 @@ namespace API.Storage;
 public sealed class AdminRepository(IConfiguration config)
 {
     private readonly string _path = config["Storage:AdminsPath"] ?? "/data/admins.json";
-    private static readonly JsonSerializerOptions _json = new()
+    internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -101,6 +101,22 @@ public sealed class AdminRepository(IConfiguration config)
             return (admins[0].Username, true);
         });
 
+    /// <summary>Replaces every admin. Returns the previous ones.</summary>
+    public async Task<List<Admin>> ReplaceAllAsync(List<Admin> admins)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            var previous = await ReadAllAsync();
+            await SaveAllAsync(admins);
+            return previous;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     private async Task<T> MutateAsync<T>(Func<List<Admin>, (T Result, bool Changed)> mutate)
     {
         await _lock.WaitAsync();
@@ -121,7 +137,7 @@ public sealed class AdminRepository(IConfiguration config)
     {
         if (!File.Exists(_path)) return [];
         await using var stream = File.OpenRead(_path);
-        return await JsonSerializer.DeserializeAsync<List<Admin>>(stream, _json) ?? [];
+        return await JsonSerializer.DeserializeAsync<List<Admin>>(stream, JsonOptions) ?? [];
     }
 
     // Writes to a temp file and swaps it in, so a crash mid-write never leaves a truncated admins.json.
@@ -131,7 +147,7 @@ public sealed class AdminRepository(IConfiguration config)
         var tempPath = _path + ".tmp";
         await using (var stream = File.Create(tempPath))
         {
-            await JsonSerializer.SerializeAsync(stream, admins, _json);
+            await JsonSerializer.SerializeAsync(stream, admins, JsonOptions);
         }
         File.Move(tempPath, _path, overwrite: true);
     }

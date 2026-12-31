@@ -63,6 +63,7 @@ builder.Services.AddSingleton<IXrayRestartMonitor, FileRestartMonitor>();
 builder.Services.AddSingleton<XrayRuntime>();
 builder.Services.AddSingleton<VlessUrlGenerator>();
 builder.Services.AddSingleton<SettingsRepository>();
+builder.Services.AddSingleton<BackupService>();
 
 // Hosted services
 builder.Services.AddHostedService<XrayConfigSyncService>();
@@ -92,6 +93,7 @@ api.MapConfigEndpoints();
 api.MapUsageEndpoints();
 api.MapSettingsEndpoints();
 api.MapXrayEndpoints();
+api.MapBackupEndpoints();
 
 // SPA fallback
 app.MapFallbackToFile("index.html");

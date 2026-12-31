@@ -116,6 +116,48 @@ public sealed class XrayRuntime(
             await AddToXrayAsync(user);
         });
 
+    /// <summary>
+    /// Replaces the stored data with <paramref name="replaceFiles"/>, then regenerates the clients of the applied config
+    /// and brings the running Xray in line. Returns Xray's error when it rejects the config; <paramref name="restoreFiles"/>
+    /// has then put the data back and the config is unchanged.
+    /// </summary>
+    public async Task<string?> ReplaceUsersAsync(Func<Task> replaceFiles, Func<Task> restoreFiles)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            var before = (await users.GetAllAsync()).Where(u => u.Enabled).ToList();
+            string? error;
+            try
+            {
+                await replaceFiles();
+                error = await RewriteClientsLocked(testFirst: options.IsProfileMode);
+            }
+            catch
+            {
+                await restoreFiles();
+                throw;
+            }
+            if (error is not null)
+            {
+                await restoreFiles();
+                return error;
+            }
+
+            var after = (await users.GetAllAsync()).Where(u => u.Enabled).ToList();
+            var secrets = after.Select(u => u.Secret).ToHashSet();
+            foreach (var user in before.Where(u => !secrets.Contains(u.Secret)))
+                await RemoveFromXrayAsync(user.Id, user.Secret);
+            foreach (var user in after)
+                await AddToXrayAsync(user);
+            return null;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     private async Task InitializeProfileModeLocked(CancellationToken ct)
     {
         LoadAppliedSnapshot();
@@ -255,19 +297,29 @@ public sealed class XrayRuntime(
     }
 
     /// <summary>Rewrites the clients of the applied config from users.json. The structure stays the same, so Xray isn't restarted.</summary>
-    private async Task RewriteClientsLocked()
+    /// <returns>Xray's error when <paramref name="testFirst"/> is set and it rejects the config, which is then left as it was.</returns>
+    private async Task<string?> RewriteClientsLocked(bool testFirst = false)
     {
         var path = options.IsProfileMode ? options.RuntimeConfigPath : options.LegacyConfigPath;
         if (TryReadConfig(path) is not { } config)
         {
             logger.LogWarning("Xray config not found at {Path}. Skipping sync.", path);
-            return;
+            return null;
         }
 
         var enabled = (await users.GetAllAsync()).Where(u => u.Enabled).ToList();
         XrayRuntimeConfigBuilder.InjectClients(config, enabled, options.IsProfileMode ? null : options.LegacyInboundTag);
-        await WriteAtomicAsync(path, XrayRuntimeConfigBuilder.Serialize(config));
+        var json = XrayRuntimeConfigBuilder.Serialize(config);
+        if (testFirst)
+        {
+            await File.WriteAllTextAsync(options.CandidateConfigPath, json);
+            var test = await tester.TestAsync(options.CandidateConfigPath);
+            File.Delete(options.CandidateConfigPath);
+            if (!test.Passed) return $"Xray rejected the generated config: {test.Error}";
+        }
+        await WriteAtomicAsync(path, json);
         logger.LogInformation("Xray config synced with {Count} enabled users.", enabled.Count);
+        return null;
     }
 
     private async Task AddToXrayAsync(User user)

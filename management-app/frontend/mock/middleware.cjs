@@ -98,6 +98,15 @@ module.exports = function (req, res, next) {
     }
     return res.json({ domain_override: domainOverride })
   }
+  // Backups: the export is an empty zip and an import changes nothing.
+  if (req.url === '/v1/backup' && req.method === 'GET') {
+    res.setHeader('Content-Type', 'application/zip')
+    res.setHeader('Content-Disposition', 'attachment; filename=easy-xray-backup-mock.zip')
+    return res.end(Buffer.concat([Buffer.from('PK\x05\x06', 'latin1'), Buffer.alloc(18)]))
+  }
+  if (req.url === '/v1/backup' && req.method === 'POST') {
+    return res.json({ users: 0, admins: 1, usage_files: 0 })
+  }
   if (req.method === 'GET' && req.url === '/v1/xray/profiles') {
     return res.json(xrayProfilesState())
   }

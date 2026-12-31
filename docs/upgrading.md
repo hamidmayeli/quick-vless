@@ -66,6 +66,12 @@ If you also restored a data backup (see below), run `docker compose down` from `
 
 ## Backup
 
+### From the app
+
+As the super admin, open **Settings** and select **Export** to download one zip with the VPN users, the admins, and the usage history. **Import** replaces all three with the contents of such a zip and regenerates the Xray config. If the zip is invalid or Xray rejects the result, nothing changes. After an import every admin has to sign in again, with the accounts and passwords from the backup.
+
+The zip contains VPN secrets and password hashes, so store it securely. It does not include the active profile, the domain override, or the configuration files below.
+
 ### User data
 
 All user accounts, admins, the active profile, and usage history live in `<deploy-dir>/data/app/`, a folder on the host mounted into the app container.

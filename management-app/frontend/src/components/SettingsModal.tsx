@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getStoredTimeZone, setStoredTimeZone, TIMEZONE_OPTIONS, type TimeZoneSetting } from '@/settings/timezone'
 import { getThemePreference, setThemePreference, type ThemePreference } from '@/settings/theme'
 import { settingsApi } from '@/services/api'
+import { BackupSection } from './BackupSection'
 import { Icon } from './Icon'
 import ui from '@/styles/ui.module.css'
 import styles from './SettingsModal.module.css'
@@ -141,6 +142,7 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
                   <span className={ui.alertBody}>{domainError}</span>
                 </p>
               )}
+              <BackupSection />
             </div>
           )}
         </div>
