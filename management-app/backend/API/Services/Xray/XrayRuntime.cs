@@ -132,11 +132,11 @@ public sealed class XrayRuntime(
         await users.GetByIdAsync(userId) is { Enabled: true } stored && stored.Secret == secret;
 
     /// <summary>
-    /// Has Xray check the config for <paramref name="newUsers"/>, replaces the stored data with
-    /// <paramref name="replaceFiles"/>, then regenerates the Xray config and brings the
-    /// running Xray in line. Xray only restarts when <paramref name="profile"/> names another profile than the selected
-    /// one. Returns an error when the config can't be used; <paramref name="restoreFiles"/> has then put the data back,
-    /// and the previous config is in place.
+    /// Replaces the stored data and regenerates the Xray config for <paramref name="newUsers"/>. Xray only restarts when
+    /// <paramref name="profile"/> names another profile than the selected one.
+    /// <paramref name="replaceFiles"/> runs once Xray has accepted the config, so until then logins and user changes go on
+    /// as usual, and an error returned here means the data was never touched. If replacing fails, it is undone with
+    /// <paramref name="restoreFiles"/>, the previous config is put back, and the exception is rethrown.
     /// </summary>
     public async Task<string?> ReplaceDataAsync(
         IReadOnlyList<User> newUsers, string? profile, Func<Task> replaceFiles, Func<Task> restoreFiles)
@@ -145,31 +145,32 @@ public sealed class XrayRuntime(
         try
         {
             var switchTo = options.IsProfileMode && profile != _selectedProfile ? profile : null;
-            // Checked before any file changes, so a rejected import never undoes what others save meanwhile.
-            if (options.IsProfileMode && await TestWithUsersLocked(newUsers, switchTo) is { } rejected) return rejected;
-
-            var before = (await users.GetAllAsync()).Where(u => u.Enabled).ToList();
             var previous = options.IsProfileMode ? RuntimeSnapshot.Capture(options) : null;
             var (previousInbounds, previousTemplate, previousProfile) = (_inbounds, _template, _selectedProfile);
-            string? error;
+            List<User> before;
             try
             {
+                var error = switchTo is not null
+                    ? DescribeFailure(switchTo, await ActivateLocked(switchTo, CancellationToken.None, newUsers))
+                    : await TestWithUsersLocked(newUsers);
+                if (error is not null)
+                {
+                    // A failed switch may have left the imported users in the config, or users may have changed meanwhile.
+                    await RewriteClientsLocked();
+                    return error;
+                }
+
+                before = (await users.GetAllAsync()).Where(u => u.Enabled).ToList();
                 await replaceFiles();
-                error = null;
-                if (switchTo is not null) error = DescribeFailure(switchTo, await ActivateLocked(switchTo, CancellationToken.None));
-                else await RewriteClientsLocked();
+                await RewriteClientsLocked();
             }
             catch
             {
                 await restoreFiles();
                 (_inbounds, _template, _selectedProfile) = (previousInbounds, previousTemplate, previousProfile);
                 if (previous is not null) await previous.RestoreAsync(options);
+                await RewriteClientsLocked();
                 throw;
-            }
-            if (error is not null)
-            {
-                await restoreFiles();
-                return error;
             }
 
             var after = (await users.GetAllAsync()).Where(u => u.Enabled).ToList();
@@ -186,25 +187,12 @@ public sealed class XrayRuntime(
         }
     }
 
-    /// <summary>Tests the config <paramref name="newUsers"/> would give, for the applied profile or for <paramref name="switchTo"/>.</summary>
-    private async Task<string?> TestWithUsersLocked(IReadOnlyList<User> newUsers, string? switchTo)
+    /// <summary>Has Xray check the applied config with <paramref name="newUsers"/> in it, without changing it.</summary>
+    private async Task<string?> TestWithUsersLocked(IReadOnlyList<User> newUsers)
     {
-        var enabled = newUsers.Where(u => u.Enabled).ToList();
-        JsonObject? config;
-        if (switchTo is not null)
-        {
-            // A missing or invalid profile is reported by the activation itself.
-            if (catalog.Find(switchTo) is not { IsValid: true } profile) return null;
-            config = XrayRuntimeConfigBuilder.Build(profile.Config!, enabled, options.ApiPort);
-        }
-        else
-        {
-            config = TryReadConfig(options.RuntimeConfigPath);
-            if (config is null) return null;
-            XrayRuntimeConfigBuilder.InjectClients(config, enabled);
-        }
+        if (!options.IsProfileMode || TryReadConfig(options.RuntimeConfigPath) is not { } config) return null;
+        XrayRuntimeConfigBuilder.InjectClients(config, newUsers.Where(u => u.Enabled));
 
-        Directory.CreateDirectory(options.RuntimeDir);
         await File.WriteAllTextAsync(options.CandidateConfigPath, XrayRuntimeConfigBuilder.Serialize(config));
         var test = await tester.TestAsync(options.CandidateConfigPath);
         File.Delete(options.CandidateConfigPath);
@@ -261,7 +249,8 @@ public sealed class XrayRuntime(
         await RewriteClientsLocked();
     }
 
-    private async Task<ActivationResult> ActivateLocked(string name, CancellationToken ct)
+    /// <param name="newUsers">Users about to be imported. The caller then stores them, and the selected profile, itself.</param>
+    private async Task<ActivationResult> ActivateLocked(string name, CancellationToken ct, IReadOnlyList<User>? newUsers = null)
     {
         var profile = catalog.Find(name);
         if (profile is null) return new ActivationResult(ActivationStatus.NotFound);
@@ -270,14 +259,14 @@ public sealed class XrayRuntime(
         var previous = RuntimeSnapshot.Capture(options);
         var (previousInbounds, previousTemplate, previousProfile) = (_inbounds, _template, _selectedProfile);
 
-        var outcome = await ApplyLocked(profile, testEvenIfUnchanged: true, ct);
+        var outcome = await ApplyLocked(profile, testEvenIfUnchanged: true, ct, newUsers);
         if (outcome.Error is not null) return new ActivationResult(ActivationStatus.Invalid, Errors: [outcome.Error]);
 
         if (await restartMonitor.WaitForAsync(outcome.Hash, ct))
         {
             _selectedProfile = profile.Name;
             _lastError = null;
-            await settings.UpdateAsync(s => s.XrayActiveProfile = profile.Name);
+            if (newUsers is null) await settings.UpdateAsync(s => s.XrayActiveProfile = profile.Name);
             logger.LogInformation("Xray profile {Profile} activated", profile.Name);
             return new ActivationResult(ActivationStatus.Activated, Active: profile.Name);
         }
@@ -306,9 +295,10 @@ public sealed class XrayRuntime(
 
     private sealed record ApplyOutcome(string? Error, string Hash, bool StructureChanged);
 
-    private async Task<ApplyOutcome> ApplyLocked(XrayProfile profile, bool testEvenIfUnchanged, CancellationToken ct)
+    private async Task<ApplyOutcome> ApplyLocked(
+        XrayProfile profile, bool testEvenIfUnchanged, CancellationToken ct, IReadOnlyList<User>? newUsers = null)
     {
-        var enabled = (await users.GetAllAsync()).Where(u => u.Enabled);
+        var enabled = (newUsers ?? await users.GetAllAsync()).Where(u => u.Enabled);
         var built = XrayRuntimeConfigBuilder.Build(profile.Config!, enabled, options.ApiPort);
         var hash = XrayRuntimeConfigBuilder.StructureHash(built, profile.Name);
         var structureChanged = ReadTrimmed(options.StructureHashPath) != hash;

@@ -154,7 +154,7 @@ public sealed class AdminRepositoryTests : IDisposable
         await repo.AddAsync(Pending("alice"));
         await repo.DeleteAsync("alice");
 
-        var stored = await repo.AddRefreshTokenAsync("alice",
+        var stored = await repo.AddRefreshTokenAsync(new Admin { Username = "alice" },
             new RefreshTokenEntry { Token = "t", Expiry = DateTime.UtcNow.AddDays(1) }, revokeToken: null);
 
         Assert.False(stored);
@@ -166,11 +166,11 @@ public sealed class AdminRepositoryTests : IDisposable
     {
         var repo = CreateRepo();
         await repo.CreateFirstSuperAdminAsync("root", "hash", "salt");
-        await repo.AddRefreshTokenAsync("root", new() { Token = "expired", Expiry = DateTime.UtcNow.AddMinutes(-1) }, null);
-        await repo.AddRefreshTokenAsync("root", new() { Token = "old", Expiry = DateTime.UtcNow.AddDays(1) }, null);
-        await repo.AddRefreshTokenAsync("root", new() { Token = "other-device", Expiry = DateTime.UtcNow.AddDays(1) }, null);
+        await repo.AddRefreshTokenAsync(new Admin { Username = "root" }, new() { Token = "expired", Expiry = DateTime.UtcNow.AddMinutes(-1) }, null);
+        await repo.AddRefreshTokenAsync(new Admin { Username = "root" }, new() { Token = "old", Expiry = DateTime.UtcNow.AddDays(1) }, null);
+        await repo.AddRefreshTokenAsync(new Admin { Username = "root" }, new() { Token = "other-device", Expiry = DateTime.UtcNow.AddDays(1) }, null);
 
-        await repo.AddRefreshTokenAsync("root", new() { Token = "new", Expiry = DateTime.UtcNow.AddDays(1) }, revokeToken: "old");
+        await repo.AddRefreshTokenAsync(new Admin { Username = "root" }, new() { Token = "new", Expiry = DateTime.UtcNow.AddDays(1) }, revokeToken: "old");
 
         var tokens = (await repo.GetByUsernameAsync("root"))!.RefreshTokens.Select(t => t.Token).Order().ToArray();
         Assert.Equal(new[] { "new", "other-device" }, tokens);

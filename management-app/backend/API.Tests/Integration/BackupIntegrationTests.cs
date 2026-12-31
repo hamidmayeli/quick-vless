@@ -186,6 +186,19 @@ public sealed class BackupIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Import_DuringALogin_DoesNotLeaveThatLoginASession()
+    {
+        var admins = _factory.Services.GetRequiredService<API.Storage.AdminRepository>();
+        var checkedBefore = (await admins.GetByUsernameAsync(TestAuth.SuperAdmin))!;
+        await ImportAsync(_super, await _super.GetByteArrayAsync(BackupUrl));
+
+        var added = await admins.AddRefreshTokenAsync(checkedBefore,
+            new RefreshTokenEntry { Token = "late", Expiry = DateTime.UtcNow.AddDays(1) }, revokeToken: null);
+
+        Assert.False(added);
+    }
+
+    [Fact]
     public async Task ExportThenImport_AcceptsAUserWithoutAName()
     {
         await CreateEnabledUserAsync("");
@@ -360,13 +373,69 @@ public sealed class BackupIntegrationTests : IDisposable
         Assert.Contains("domain override", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
     }
 
+    private CustomWebApplicationFactory CreateFactoryWith(FakeRestartMonitor monitor, string? defaultProfile = null)
+    {
+        var factory = CreateFactory().WithProfiles(defaultProfile);
+        var fakes = factory.TestServices!;
+        factory.TestServices = services => { fakes(services); services.AddSingleton<IXrayRestartMonitor>(monitor); };
+        return factory;
+    }
+
+    [Fact]
+    public async Task Import_WhileXrayRestarts_NothingIsReplacedYet()
+    {
+        var monitor = new FakeRestartMonitor();
+        using var factory = CreateFactoryWith(monitor);
+        var super = await TestAuth.CreateSuperAdminClientAsync(factory);
+        monitor.Rejected = true;
+        HttpStatusCode? during = null;
+        monitor.OnWait = async () =>
+        {
+            monitor.OnWait = null;
+            // The importing admin's page keeps working, so it can show how the import ends.
+            during = (await super.GetAsync("/api/v1/users")).StatusCode;
+            await factory.Services.GetRequiredService<API.Storage.UserRepository>()
+                .AddAsync(new User { Id = "new", Name = "AddedMeanwhile", Secret = SecretB });
+        };
+
+        await ImportAsync(super, ZipWithSettings(Settings(TestProfiles.WebSocket)));
+
+        Assert.Equal(HttpStatusCode.OK, during);
+        Assert.Contains("AddedMeanwhile", await File.ReadAllTextAsync(Path.Combine(factory.DataDir, "users.json")));
+    }
+
+    [Fact]
+    public async Task Import_FailedSwitchWithoutAnEarlierConfig_LeavesNoImportedUsersInTheConfig()
+    {
+        var monitor = new FakeRestartMonitor { Rejected = true };
+        using var factory = CreateFactoryWith(monitor, TestProfiles.Broken);
+        var super = await TestAuth.CreateSuperAdminClientAsync(factory);
+
+        var response = await ImportAsync(super, ZipWithSettings(Settings(TestProfiles.WebSocket)));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.DoesNotContain(SecretA, await File.ReadAllTextAsync(Path.Combine(factory.RuntimeDir, "config.json")));
+    }
+
+    [Fact]
+    public async Task Import_SwitchedButWritingAFileFails_GoesBackToThePreviousProfile()
+    {
+        var runtime = RuntimeConfig();
+        File.Delete(DataFile("settings.json"));
+        Directory.CreateDirectory(DataFile("settings.json"));
+
+        await Record.ExceptionAsync(() => ImportAsync(_super, ZipWithSettings(Settings(TestProfiles.WebSocket))));
+
+        Assert.Equal(runtime, RuntimeConfig());
+        var state = await _super.GetFromJsonAsync<JsonElement>("/api/v1/xray/profiles");
+        Assert.Equal(TestProfiles.Reality, state.GetProperty("active").GetString());
+    }
+
     [Fact]
     public async Task Import_XrayDoesNotRestartWithTheNewProfile_PutsEverythingBack()
     {
         var monitor = new FakeRestartMonitor();
-        using var factory = CreateFactory().WithProfiles();
-        var fakes = factory.TestServices!;
-        factory.TestServices = services => { fakes(services); services.AddSingleton<IXrayRestartMonitor>(monitor); };
+        using var factory = CreateFactoryWith(monitor);
         var super = await TestAuth.CreateSuperAdminClientAsync(factory);
         string Read(string path) => File.ReadAllText(Path.Combine(factory.DataDir, path));
         string[] files = ["admins.json", "settings.json", "xray-runtime/config.json", "xray-runtime/structure.sha256"];
@@ -378,7 +447,8 @@ public sealed class BackupIntegrationTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("did not confirm", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
         Assert.Equal(before, files.Select(Read).ToArray());
-        Assert.DoesNotContain(SecretA, Read("users.json"));
+        // This server had no users yet, so the file must not even have been created.
+        Assert.False(File.Exists(Path.Combine(factory.DataDir, "users.json")));
     }
 
     [Fact]
@@ -491,7 +561,13 @@ public sealed class BackupIntegrationTests : IDisposable
     {
         public bool Rejected { get; set; }
         public bool IsEnabled => true;
-        public Task<bool> WaitForAsync(string structureHash, CancellationToken ct = default) => Task.FromResult(!Rejected);
+        public Func<Task>? OnWait { get; set; }
+
+        public async Task<bool> WaitForAsync(string structureHash, CancellationToken ct = default)
+        {
+            if (OnWait is not null) await OnWait();
+            return !Rejected;
+        }
     }
 
     private sealed class FakeConfigTester : IXrayConfigTester

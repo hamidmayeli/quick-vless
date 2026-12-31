@@ -71,12 +71,13 @@ public sealed class AdminRepository(IConfiguration config)
             return (admin, true);
         });
 
-    /// <summary>Stores a refresh token, dropping expired ones and <paramref name="revokeToken"/>. Returns false when the admin no longer exists.</summary>
-    public Task<bool> AddRefreshTokenAsync(string username, RefreshTokenEntry entry, string? revokeToken) =>
+    /// <summary>Stores a refresh token, dropping expired ones and <paramref name="revokeToken"/>. Returns false when the admin no longer exists,
+    /// or an import ended all sessions after <paramref name="checkedAdmin"/> was read and its credentials checked.</summary>
+    public Task<bool> AddRefreshTokenAsync(Admin checkedAdmin, RefreshTokenEntry entry, string? revokeToken) =>
         MutateAsync(admins =>
         {
-            var admin = Find(admins, username);
-            if (admin is null) return (false, false);
+            var admin = Find(admins, checkedAdmin.Username);
+            if (admin is null || admin.SessionStamp != checkedAdmin.SessionStamp) return (false, false);
             admin.RefreshTokens.RemoveAll(rt => rt.Expiry <= DateTime.UtcNow || rt.Token == revokeToken);
             admin.RefreshTokens.Add(entry);
             return (true, true);
