@@ -12,6 +12,13 @@ export interface AppSettings {
   domain_override: string | null
 }
 
+export interface ImportSummary {
+  users: number
+  admins: number
+  usage_files: number
+  warning: string | null
+}
+
 export class ApiError extends Error {
   readonly status: number
   readonly body: ApiErrorBody | null
@@ -69,7 +76,7 @@ async function refreshAccessToken(): Promise<void> {
   localStorage.setItem('access_token', tokens.access_token)
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
   const token = localStorage.getItem('access_token')
   if (token && accessTokenExpiresSoon(token) && !path.startsWith('/auth/')) {
     refreshPromise ??= refreshAccessToken().finally(() => { refreshPromise = null })
@@ -93,6 +100,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await res.json().catch(() => null) as ApiErrorBody | null
     throw new ApiError(res.status, res.statusText, body)
   }
+  return res
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await send(path, init)
   if (res.status === 204) return undefined as T
   return res.json()
 }
@@ -160,6 +172,17 @@ export const settingsApi = {
     cachedSettings = settings
     return settings
   },
+}
+
+export const backupApi = {
+  export: async (): Promise<{ blob: Blob; filename: string }> => {
+    const res = await send('/backup')
+    const filename = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '')?.[1]
+    return { blob: await res.blob(), filename: filename ?? 'easy-xray-backup.zip' }
+  },
+
+  import: (file: File): Promise<ImportSummary> =>
+    request('/backup', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file }),
 }
 
 export const usageApi = {

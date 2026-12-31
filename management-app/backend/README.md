@@ -102,6 +102,7 @@ Stores the api users (AKA admins)
 * **Authentication endpoints**: Login and refresh token and other required endpoints. The first login on an empty store creates the super admin. Access tokens carry the admin's role; every request re-checks the admin in `admins.json`, so deleted admins are rejected immediately.
 * **Usage report**: returning the usage users, scoped like the user list
 * **Xray profile endpoints** (super admin only): `GET /xray/profiles` (every profile, its validation errors, and which one is active and applied), `PUT /xray/active-profile` (`{ "name": "..." }`), `POST /xray/active-profile/reapply`.
+* **Backup endpoints** (super admin only): `GET /backup` downloads a zip of `users.json`, `admins.json` (without refresh tokens), `settings.json` and `usage_history/*.csv`. `POST /backup` takes that zip as its request body (up to 256 MB) and replaces those files. The zip is checked before anything is replaced. Admins with a matching username keep their current refresh tokens. A profile named in `settings.json` must exist and be valid on this server. The import then regenerates the runtime config like a startup does and updates the users of the running Xray. It does not wait for Xray to restart with another profile, so there is no rollback like `PUT /xray/active-profile` has. If the config can't be applied, the imported data stays, Xray keeps its previous config and the response has a `warning`. A zip without `settings.json` keeps the current settings.
 
 ### 2.2 Configuration Management
 

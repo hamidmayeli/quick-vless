@@ -6,6 +6,14 @@ This guide installs easy-xray directly from GitHub. A repository clone is not re
 
 The installer creates `./easy-xray/` in the directory where you run it. Run the command from a stable location; the installer uses the existing `.env` and state file there on later runs. If you move to a different working directory, pass `--deploy-dir /absolute/path/to/easy-xray`.
 
+## Replace an Existing Server
+
+1. On the old server, open the **Backup** page as the super admin and select **Export**.
+2. Install the new server as described below. Use the same management hostname, so users' config URLs stay the same, and the options the old server's active profile needs, such as `--cf-domain`.
+3. Sign in to the new server, open the **Backup** page, and **Import** the zip.
+
+The new server has its own keys, so users must refresh their config URL after the move.
+
 ## Install from `main`
 
 Create the management hostname's DNS A record pointing directly to the server, then run:
