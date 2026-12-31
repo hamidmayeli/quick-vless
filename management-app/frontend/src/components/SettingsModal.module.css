@@ -51,15 +51,3 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-
-.backup {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.backupActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}

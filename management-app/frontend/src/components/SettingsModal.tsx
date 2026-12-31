@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { getStoredTimeZone, setStoredTimeZone, TIMEZONE_OPTIONS, type TimeZoneSetting } from '@/settings/timezone'
 import { getThemePreference, setThemePreference, type ThemePreference } from '@/settings/theme'
 import { settingsApi } from '@/services/api'
-import { BackupSection } from './BackupSection'
 import { Icon } from './Icon'
 import ui from '@/styles/ui.module.css'
 import styles from './SettingsModal.module.css'
@@ -19,7 +18,6 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
   const [savedDomainOverride, setSavedDomainOverride] = useState('')
   const [domainLoaded, setDomainLoaded] = useState(false)
   const [applyingChanges, setApplyingChanges] = useState(false)
-  const [importing, setImporting] = useState(false)
   const [domainError, setDomainError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -56,16 +54,16 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !importing) {
+      if (event.key === 'Escape') {
         onClose()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose, importing])
+  }, [onClose])
 
   return (
-    <div className={ui.overlay} onClick={importing ? undefined : onClose} role="presentation">
+    <div className={ui.overlay} onClick={onClose} role="presentation">
       <div
         className={`${ui.modal} ${ui.modalSm}`}
         onClick={(e) => e.stopPropagation()}
@@ -78,7 +76,7 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
             <h3 id="settings-dialog-title" className={ui.modalTitle}>Settings</h3>
             <p className={ui.cardSubtitle}>Preferences for this device{isSuperAdmin ? ' and server-wide options' : ''}.</p>
           </div>
-          <button type="button" className={ui.iconBtn} onClick={onClose} disabled={importing} aria-label="Close settings">
+          <button type="button" className={ui.iconBtn} onClick={onClose} aria-label="Close settings">
             <Icon name="x" />
           </button>
         </div>
@@ -143,18 +141,17 @@ export function SettingsModal({ isSuperAdmin, onClose }: SettingsModalProps) {
                   <span className={ui.alertBody}>{domainError}</span>
                 </p>
               )}
-              <BackupSection onImportingChange={setImporting} />
             </div>
           )}
         </div>
 
         <div className={ui.modalFooter}>
-          <button type="button" className={ui.btn} onClick={onClose} disabled={importing}>Cancel</button>
+          <button type="button" className={ui.btn} onClick={onClose}>Cancel</button>
           <button
             type="button"
             className={ui.btnPrimary}
             onClick={() => void applyChanges()}
-            disabled={applyingChanges || importing || (isSuperAdmin && !domainLoaded)}
+            disabled={applyingChanges || (isSuperAdmin && !domainLoaded)}
           >
             {applyingChanges ? 'Applying…' : 'Apply changes'}
           </button>

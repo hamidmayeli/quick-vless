@@ -40,7 +40,7 @@ test.describe('User management', () => {
     await expect(nav).toHaveCSS('bottom', '0px')
     await page.getByRole('button', { name: 'Open menu' }).click()
     await expect(nav.getByRole('button', { name: 'Close menu' })).toHaveAttribute('aria-expanded', 'true')
-    for (const item of ['Users', 'Usage', 'Admins', 'Profiles']) {
+    for (const item of ['Users', 'Usage', 'Admins', 'Profiles', 'Backup']) {
       await expect(page.getByRole('link', { name: item })).toBeVisible()
     }
     await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible()

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -6,6 +5,7 @@ using API.Models;
 using API.Services;
 using API.Services.Xray;
 using API.Storage;
+using API.Tests.Fakes;
 
 namespace API.Tests.Unit;
 
@@ -337,55 +337,5 @@ public sealed class XrayRuntimeTests : IDisposable
         Assert.Equal(
             TestProfiles.WebSocketTemplate.Replace("{{secret}}", "s").Replace("{{name}}", "Ann%20B"),
             generator.Generate("s", "Ann B"));
-    }
-
-    private sealed class FakeXrayClient : IXrayClient
-    {
-        public List<(string Op, string Secret, string Tag, string Flow)> Calls { get; } = [];
-
-        public Task<bool> AddUserAsync(User user, string tag, string flow)
-        {
-            lock (Calls) Calls.Add(("add", user.Secret, tag, flow));
-            return Task.FromResult(true);
-        }
-
-        public Task<bool> RemoveUserAsync(string userId, string secret, string tag)
-        {
-            lock (Calls) Calls.Add(("remove", secret, tag, ""));
-            return Task.FromResult(true);
-        }
-
-        public Task<bool> ProbeAsync() => Task.FromResult(true);
-    }
-
-    private sealed class FakeConfigTester : IXrayConfigTester
-    {
-        public XrayConfigTestResult Result { get; set; } = new(true, null);
-        public int Calls { get; private set; }
-
-        public Task<XrayConfigTestResult> TestAsync(string configPath, CancellationToken ct = default)
-        {
-            Assert.True(File.Exists(configPath));
-            // xray picks the config format from the extension; anything else fails with "Failed to get format".
-            Assert.EndsWith(".json", configPath);
-            Calls++;
-            return Task.FromResult(Result);
-        }
-    }
-
-    private sealed class FakeRestartMonitor : IXrayRestartMonitor
-    {
-        public Func<string, bool> Confirm { get; set; } = _ => true;
-        public Func<string, Task<bool>>? Wait { get; set; }
-        public ConcurrentQueue<string> WaitedFor { get; } = new();
-        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool IsEnabled => true;
-
-        public Task<bool> WaitForAsync(string structureHash, CancellationToken ct = default)
-        {
-            WaitedFor.Enqueue(structureHash);
-            Entered.TrySetResult();
-            return Wait?.Invoke(structureHash) ?? Task.FromResult(Confirm(structureHash));
-        }
     }
 }

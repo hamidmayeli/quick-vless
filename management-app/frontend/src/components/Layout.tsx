@@ -17,6 +17,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/usage', label: 'Usage', icon: 'chart' },
   { to: '/admins', label: 'Admins', icon: 'shield', superAdminOnly: true },
   { to: '/profiles', label: 'Profiles', icon: 'layers', superAdminOnly: true },
+  { to: '/backup', label: 'Backup', icon: 'archive', superAdminOnly: true },
 ]
 
 function initials(name: string) {

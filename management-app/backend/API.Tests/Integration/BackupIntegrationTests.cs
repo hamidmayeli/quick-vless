@@ -5,9 +5,9 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
-using API.Models;
 using API.Services;
 using API.Services.Xray;
+using API.Tests.Fakes;
 
 namespace API.Tests.Integration;
 
@@ -87,11 +87,10 @@ public sealed class BackupIntegrationTests : IDisposable
         });
     }
 
-    private async Task<User> CreateEnabledUserAsync(string name)
+    private async Task<(string Id, string Secret)> CreateEnabledUserAsync(string name)
     {
-        var response = await _super.PostAsJsonAsync("/api/v1/users", new { name, single_connection = false, enabled = true });
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        return new User { Id = json.GetProperty("id").GetString()!, Name = name, Secret = json.GetProperty("secret").GetString()! };
+        var user = await TestAuth.CreateUserAsync(_super, name, enabled: true);
+        return (user.GetProperty("id").GetString()!, user.GetProperty("secret").GetString()!);
     }
 
     [Fact]
@@ -208,7 +207,7 @@ public sealed class BackupIntegrationTests : IDisposable
         Assert.Contains(SecretA, RuntimeConfig());
         Assert.DoesNotContain(current.Secret, RuntimeConfig());
         Assert.DoesNotContain(DisabledSecret, RuntimeConfig());
-        Assert.Equal(new[] { ("remove", current.Secret), ("add", SecretA) }, _xray.Calls);
+        Assert.Equal(new[] { ("remove", current.Secret, "vless-in", ""), ("add", SecretA, "vless-in", "xtls-rprx-vision") }, _xray.Calls);
         // Only the clients changed, so Xray must not be told to restart.
         Assert.Equal(hash, await File.ReadAllTextAsync(Path.Combine(_factory.RuntimeDir, "structure.sha256")));
     }
@@ -388,31 +387,5 @@ public sealed class BackupIntegrationTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains(SecretA, await File.ReadAllTextAsync(path));
-    }
-
-    private sealed class FakeXrayClient : IXrayClient
-    {
-        public List<(string Op, string Secret)> Calls { get; } = [];
-
-        public Task<bool> AddUserAsync(User user, string tag, string flow)
-        {
-            Calls.Add(("add", user.Secret));
-            return Task.FromResult(true);
-        }
-
-        public Task<bool> RemoveUserAsync(string userId, string secret, string tag)
-        {
-            Calls.Add(("remove", secret));
-            return Task.FromResult(true);
-        }
-
-        public Task<bool> ProbeAsync() => Task.FromResult(true);
-    }
-
-    private sealed class FakeConfigTester : IXrayConfigTester
-    {
-        public XrayConfigTestResult Result { get; set; } = new(true, null);
-
-        public Task<XrayConfigTestResult> TestAsync(string configPath, CancellationToken ct = default) => Task.FromResult(Result);
     }
 }

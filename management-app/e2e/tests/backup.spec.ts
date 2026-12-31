@@ -9,7 +9,8 @@ test.describe('Backup', () => {
     const { id } = await createUser(request, token, name)
 
     await openAs(page, SUPER_ADMIN, '/users')
-    await page.getByRole('button', { name: 'Settings' }).first().click()
+    await page.getByRole('link', { name: 'Backup' }).click()
+    await expect(page).toHaveURL('/backup')
     const downloading = page.waitForEvent('download')
     await page.getByRole('button', { name: 'Export' }).click()
     const download = await downloading
@@ -26,41 +27,40 @@ test.describe('Backup', () => {
   })
 
   test('a file that is not a backup is refused', async ({ page }) => {
-    await openAs(page, SUPER_ADMIN, '/users')
-    await page.getByRole('button', { name: 'Settings' }).first().click()
+    await openAs(page, SUPER_ADMIN, '/backup')
     page.on('dialog', (dialog) => dialog.accept())
     await page.getByLabel('Backup file').setInputFiles({ name: 'backup.zip', mimeType: 'application/zip', buffer: Buffer.from('nope') })
 
     await expect(page.getByRole('alert')).toContainText('not a valid zip')
-    await expect(page).toHaveURL('/users')
+    await expect(page).toHaveURL('/backup')
   })
 
-  test('the dialog stays open while importing, so a failure is seen', async ({ page }) => {
-    await openAs(page, SUPER_ADMIN, '/users')
-    await page.getByRole('button', { name: 'Settings' }).first().click()
+  test('the page cannot be left while importing, so a failure is seen', async ({ page }) => {
+    await openAs(page, SUPER_ADMIN, '/backup')
     page.on('dialog', (dialog) => dialog.accept())
     let release = () => {}
     const held = new Promise<void>((resolve) => { release = resolve })
     await page.route('**/api/v1/backup', async (route) => { await held; await route.continue() })
     await page.getByLabel('Backup file').setInputFiles({ name: 'backup.zip', mimeType: 'application/zip', buffer: Buffer.from('nope') })
 
-    await expect(page.getByRole('button', { name: 'Importing…' })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await page.mouse.click(5, 5)
-    await expect(page.getByRole('button', { name: 'Close settings' })).toBeDisabled()
+    await expect(page.getByText('Importing…')).toBeVisible()
+    // The overlay covers the navigation, so a click on it goes nowhere.
+    const link = (await page.getByRole('link', { name: 'Users' }).boundingBox())!
+    await page.mouse.click(link.x + link.width / 2, link.y + link.height / 2)
+    await expect(page).toHaveURL('/backup')
     release()
 
     await expect(page.getByRole('alert')).toContainText('not a valid zip')
   })
 
-  test('a normal admin has no backup controls', async ({ page, request }) => {
+  test('a normal admin has no Backup page', async ({ page, request }) => {
     const superToken = await apiLogin(request, SUPER_ADMIN)
     const credentials = await createActiveAdmin(request, superToken, uniqueName('backup-admin'))
     const token = await openAs(page, credentials, '/users')
 
-    await page.getByRole('button', { name: 'Settings' }).first().click()
-    await expect(page.getByRole('dialog')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Export' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Backup' })).toHaveCount(0)
+    await page.goto('/backup')
+    await expect(page).toHaveURL('/users')
     expect((await request.get('/api/v1/backup', { headers: authHeader(token) })).status()).toBe(403)
 
     await deleteAdmin(request, superToken, credentials.username)

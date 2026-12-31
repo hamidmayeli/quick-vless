@@ -54,7 +54,7 @@ internal static class TestAuth
     public static string RefreshTokenFrom(HttpResponseMessage loginResponse) =>
         Assert.Single(loginResponse.Headers.GetValues("Set-Cookie")).Split(';')[0].Split('=', 2)[1];
 
-    public static async Task<JsonElement> CreateUserAsync(HttpClient client, string name)
+    public static async Task<JsonElement> CreateUserAsync(HttpClient client, string name, bool enabled = false)
     {
         var response = await client.PostAsJsonAsync("/api/v1/users", new
         {
@@ -62,7 +62,7 @@ internal static class TestAuth
             quota = (long?)null,
             expiry = (string?)null,
             single_connection = false,
-            enabled = false,
+            enabled,
         });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return await response.Content.ReadFromJsonAsync<JsonElement>();
