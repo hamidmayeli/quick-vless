@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useUsers } from '@/hooks/useUsers'
+import { useAction } from '@/hooks/useAction'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useUsage } from '@/hooks/useUsage'
 import type { User } from '@/types'
@@ -87,6 +88,7 @@ interface UsersPageProps {
 
 export function UsersPage({ showOwner }: UsersPageProps) {
   const { users, loading, error, create, update, remove, toggle } = useUsers()
+  const { run, error: actionError, clearError: clearActionError } = useAction(users)
   const confirm = useConfirm()
   const { summaries, loaded: usageLoaded } = useUsage(users)
   const [editing, setEditing] = useState<User | null>(null)
@@ -96,7 +98,6 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   const [sharingId, setSharingId] = useState<string | null>(null)
   const shareButtonRef = useRef<HTMLButtonElement>(null)
   const [formError, setFormError] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   // Looked up on every render, so the dialog follows refreshes and closes if the user is deleted.
@@ -160,6 +161,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   }, [formOpen])
 
   function openCreate() {
+    clearActionError()
     setForm(EMPTY_FORM)
     setFormError(null)
     setCreating(true)
@@ -167,6 +169,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   }
 
   function openEdit(user: User) {
+    clearActionError()
     setEditing(user)
     setForm({ name: user.name, quota: user.quota == null ? '' : formatQuota(user.quota), expiry: user.expiry, single_connection: user.single_connection, enabled: user.enabled })
     setFormError(null)
@@ -174,6 +177,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   }
 
   function openShare(userId: string, button: HTMLButtonElement) {
+    clearActionError()
     shareButtonRef.current = button
     setSharingId(userId)
   }
@@ -204,14 +208,9 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     }
   }
 
-  /** The list reloads after an action, so a failure would otherwise go unnoticed. */
-  async function run(description: string, action: () => Promise<void>) {
-    setActionError(null)
-    try {
-      await action()
-    } catch {
-      setActionError(`Could not ${description}. Try again.`)
-    }
+  async function handleToggle(user: User) {
+    await run(`${user.enabled ? 'disable' : 'enable'} ${user.name}`, () => toggle(user),
+      (list) => list.find((u) => u.id === user.id)?.enabled !== user.enabled)
   }
 
   async function handleDelete(user: User) {
@@ -222,11 +221,12 @@ export function UsersPage({ showOwner }: UsersPageProps) {
       danger: true,
     })
     if (!confirmed) return
-    await run(`delete ${user.name}`, () => remove(user.id))
+    await run(`delete ${user.name}`, () => remove(user.id), (list) => !list.some((u) => u.id === user.id))
   }
 
-  const failedAction = actionError && (
-    <Notification variant="error" message={actionError} onDismiss={() => setActionError(null)} durationMs={0} />
+  // Not over a form or dialog, where it would hide part of it on a phone.
+  const failedAction = actionError && !formOpen && !sharing && (
+    <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />
   )
 
   // Keep the list on screen while a mutation reloads it; only block on the first load.
@@ -496,7 +496,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
                               <button
                                 type="button"
                                 className={ui.iconBtn}
-                                onClick={() => void run(`${u.enabled ? 'disable' : 'enable'} ${u.name}`, () => toggle(u))}
+                                onClick={() => void handleToggle(u)}
                                 aria-label={u.enabled ? 'Disable' : 'Enable'}
                                 title={u.enabled ? 'Disable' : 'Enable'}
                               >

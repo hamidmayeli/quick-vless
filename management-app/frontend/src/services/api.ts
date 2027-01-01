@@ -148,6 +148,11 @@ export const authApi = {
     }),
 }
 
+/** For a delete: what is already gone doesn't have to be deleted. */
+function ignoreNotFound(e: unknown) {
+  if (!(e instanceof ApiError && e.status === 404)) throw e
+}
+
 export const usersApi = {
   list: (): Promise<User[]> => request('/users'),
 
@@ -157,7 +162,7 @@ export const usersApi = {
   update: (id: string, data: Partial<User>): Promise<User> =>
     request(`/users/${id}`, { method: 'PUT', body: JSON.stringify({ id, ...data }) }),
 
-  remove: (id: string): Promise<void> => request(`/users/${id}`, { method: 'DELETE' }),
+  remove: (id: string): Promise<void> => request<void>(`/users/${id}`, { method: 'DELETE' }).catch(ignoreNotFound),
 }
 
 export const adminsApi = {
@@ -167,7 +172,7 @@ export const adminsApi = {
     request('/admins', { method: 'POST', body: JSON.stringify({ username }) }),
 
   remove: (username: string): Promise<void> =>
-    request(`/admins/${encodeURIComponent(username)}`, { method: 'DELETE' }),
+    request<void>(`/admins/${encodeURIComponent(username)}`, { method: 'DELETE' }).catch(ignoreNotFound),
 }
 
 export const xrayApi = {

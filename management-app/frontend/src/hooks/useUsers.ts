@@ -23,41 +23,22 @@ export function useUsers() {
   useEffect(() => { void load() }, [load])
   useRefreshOnReconnect(load)
 
-  const create = useCallback(async (data: Omit<User, 'id'>) => {
+  /** Reloads the list after every change. A failure is reported without waiting for that. */
+  const change = useCallback(async (action: () => Promise<unknown>) => {
     setLoading(true)
     try {
-      await usersApi.create(data)
-    } finally {
-      await load()
+      await action()
+    } catch (e) {
+      void load()
+      throw e
     }
+    await load()
   }, [load])
 
-  const update = useCallback(async (id: string, data: Partial<User>) => {
-    setLoading(true)
-    try {
-      await usersApi.update(id, data)
-    } finally {
-      await load()
-    }
-  }, [load])
-
-  const remove = useCallback(async (id: string) => {
-    setLoading(true)
-    try {
-      await usersApi.remove(id)
-    } finally {
-      await load()
-    }
-  }, [load])
-
-  const toggle = useCallback(async (user: User) => {
-    setLoading(true)
-    try {
-      await usersApi.update(user.id, { enabled: !user.enabled })
-    } finally {
-      await load()
-    }
-  }, [load])
+  const create = useCallback((data: Omit<User, 'id'>) => change(() => usersApi.create(data)), [change])
+  const update = useCallback((id: string, data: Partial<User>) => change(() => usersApi.update(id, data)), [change])
+  const remove = useCallback((id: string) => change(() => usersApi.remove(id)), [change])
+  const toggle = useCallback((user: User) => change(() => usersApi.update(user.id, { enabled: !user.enabled })), [change])
 
   return { users, loading, error, create, update, remove, toggle, reload: load }
 }

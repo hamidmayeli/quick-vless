@@ -243,4 +243,102 @@ test.describe('Actions that fail because the session could not be renewed', () =
       await deleteAdmin(request, superToken, username)
     }
   })
+
+  test('a failure shows before the list has been loaded again', async ({ page, request }) => {
+    const superToken = await apiLogin(request, SUPER_ADMIN)
+    const name = uniqueName('no-wait')
+    const { id } = await createUser(request, superToken, name)
+    try {
+      await openAs(page, SUPER_ADMIN, '/users')
+      const row = page.getByRole('row', { name: new RegExp(name) })
+      await expect(row).toBeVisible()
+      await page.route('**/api/v1/users/*', (route) => route.fulfill({ status: 500 }))
+      await page.route('**/api/v1/users', () => { /* never answered */ })
+      await row.getByRole('button', { name: 'Enable' }).click()
+      await expect(page.getByRole('alert')).toContainText(`Could not enable ${name}. Try again.`)
+    } finally {
+      await deleteUser(request, superToken, id)
+    }
+  })
+
+  test('on a phone, the message does not cover the edit form', async ({ page, request }) => {
+    await page.setViewportSize({ width: 390, height: 740 })
+    const superToken = await apiLogin(request, SUPER_ADMIN)
+    const name = uniqueName('phone')
+    const { id } = await createUser(request, superToken, name)
+    try {
+      await openAs(page, SUPER_ADMIN, '/users')
+      const row = page.getByRole('row', { name: new RegExp(name) })
+      const form = page.getByRole('dialog')
+      const message = page.getByText(`Could not enable ${name}. Try again.`)
+      let release = () => {}
+      const held = new Promise<void>((resolve) => { release = resolve })
+      let updates = 0
+      await page.route('**/api/v1/users/*', async (route) => {
+        // The second one is still on its way when the form opens.
+        if (++updates === 2) await held
+        await route.fulfill({ status: 500 })
+      }, { times: 2 })
+
+      await row.getByRole('button', { name: 'Enable' }).click()
+      await expect(message).toBeVisible()
+      await row.getByRole('button', { name: 'Edit' }).click()
+      await expect(form).toBeVisible()
+      await expect(message).toHaveCount(0)
+      await page.getByRole('button', { name: 'Close user form' }).click()
+      await expect(form).toHaveCount(0)
+      await expect(message).toHaveCount(0)
+
+      await row.getByRole('button', { name: 'Enable' }).click()
+      await row.getByRole('button', { name: 'Edit' }).click()
+      const answer = page.waitForResponse((r) => r.request().method() === 'PUT')
+      release()
+      await answer
+      await page.waitForTimeout(300)
+      await expect(message).toHaveCount(0)
+      await page.getByRole('button', { name: 'Close user form' }).click()
+      await expect(message).toBeVisible()
+    } finally {
+      await deleteUser(request, superToken, id)
+    }
+  })
+
+  test('says nothing when the user was deleted but the answer got lost', async ({ page, request }) => {
+    const superToken = await apiLogin(request, SUPER_ADMIN)
+    const name = uniqueName('lost-answer')
+    const { id } = await createUser(request, superToken, name)
+    try {
+      await openAs(page, SUPER_ADMIN, '/users')
+      await page.route('**/api/v1/users/*', async (route) => {
+        await route.fetch()
+        await route.abort('connectionreset')
+      })
+      const row = page.getByRole('row', { name: new RegExp(name) })
+      await row.getByRole('button', { name: 'Delete' }).click()
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
+
+      await expect(row).toHaveCount(0)
+      await expect(page.getByRole('alert')).toHaveCount(0)
+    } finally {
+      await deleteUser(request, superToken, id)
+    }
+  })
+
+  test('deleting an admin who is already gone removes them from the list', async ({ page, request }) => {
+    const superToken = await apiLogin(request, SUPER_ADMIN)
+    const username = uniqueName('gone')
+    await createAdmin(request, superToken, username)
+    try {
+      await openAs(page, SUPER_ADMIN, '/admins')
+      const row = page.getByRole('row', { name: new RegExp(username) })
+      await row.getByRole('button', { name: /delete/i }).click()
+      await deleteAdmin(request, superToken, username)
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
+
+      await expect(row).toHaveCount(0)
+      await expect(page.getByRole('alert')).toHaveCount(0)
+    } finally {
+      await deleteAdmin(request, superToken, username)
+    }
+  })
 })

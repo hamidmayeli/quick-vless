@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { useAction } from '@/hooks/useAction'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useAdmins } from '@/hooks/useAdmins'
 import { ApiError } from '@/services/api'
@@ -24,12 +25,12 @@ function initials(name: string) {
 
 export function AdminsPage() {
   const { admins, loading, error, create, remove } = useAdmins()
+  const { run, error: actionError, clearError: clearActionError } = useAction(admins)
   const confirm = useConfirm()
   const [creating, setCreating] = useState(false)
   const [username, setUsername] = useState('')
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!creating) return
@@ -41,6 +42,7 @@ export function AdminsPage() {
   }, [creating])
 
   function openCreate() {
+    clearActionError()
     setUsername('')
     setFormError(null)
     setCreating(true)
@@ -64,16 +66,6 @@ export function AdminsPage() {
     }
   }
 
-  /** The list reloads after an action, so a failure would otherwise go unnoticed. */
-  async function run(description: string, action: () => Promise<void>) {
-    setActionError(null)
-    try {
-      await action()
-    } catch {
-      setActionError(`Could not ${description}. Try again.`)
-    }
-  }
-
   async function handleDelete(admin: Admin) {
     const reassign = admin.user_count > 0
       ? ` Their ${admin.user_count === 1 ? '1 user' : `${admin.user_count} users`} will be reassigned to you.`
@@ -85,11 +77,12 @@ export function AdminsPage() {
       danger: true,
     })
     if (!confirmed) return
-    await run(`delete ${admin.username}`, () => remove(admin.username))
+    await run(`delete ${admin.username}`, () => remove(admin.username), (list) => !list.some((a) => a.username === admin.username))
   }
 
-  const failedAction = actionError && (
-    <Notification variant="error" message={actionError} onDismiss={() => setActionError(null)} durationMs={0} />
+  // Not over the form, where it would hide part of it on a phone.
+  const failedAction = actionError && !creating && (
+    <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />
   )
 
   if (loading && admins.length === 0) return <p className={ui.state} role="status"><span className={ui.spinner} />Loading admins…</p>

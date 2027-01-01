@@ -29,7 +29,12 @@ export function useAdmins() {
   }, [load])
 
   const remove = useCallback(async (username: string) => {
-    await adminsApi.remove(username)
+    try {
+      await adminsApi.remove(username)
+    } catch (e) {
+      void load()
+      throw e
+    }
     await load()
   }, [load])
 
