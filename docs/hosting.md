@@ -26,7 +26,7 @@ There is no password reset in the UI. On the server, edit `<deploy-dir>/data/app
 
 1. Open **Users** in the management UI and select **Add User**.
 2. Enter a name and, if desired, set a quota and expiry.
-3. Select **Copy Config URL** or open the user's QR code from the **Config** page.
+3. Select **Share access** next to the user, then copy the config URL or the QR code.
 4. The user imports the URL or QR code into a VLESS-compatible client, such as v2rayN, Shadowrocket, or sing-box.
 
 The config URL always returns a link for the active profile. Subscription clients can refresh the same URL after the super admin changes profiles.

@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useUsers } from '@/hooks/useUsers'
 import { useUsage } from '@/hooks/useUsage'
 import type { User } from '@/types'
 import { formatQuota, parseQuota } from '@/services/quota'
 import { settingsApi } from '@/services/api'
-import { Notification, type NotificationVariant } from '@/components/Notification'
+import { ShareAccessModal } from '@/components/ShareAccessModal'
 import { Icon } from '@/components/Icon'
 import { formatBytes } from '@/components/usageData'
 import ui from '@/styles/ui.module.css'
@@ -48,44 +48,6 @@ function initials(name: string) {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : parts[0].slice(0, 2)).toUpperCase()
 }
 
-function copyTextToClipboard(text: string): Promise<void> {
-  let clipboardWrite: Promise<void> | undefined
-  try {
-    clipboardWrite = navigator.clipboard?.writeText(text)
-  } catch {
-    clipboardWrite = undefined
-  }
-
-  const fallbackCopied = copyWithExecCommand(text)
-  if (clipboardWrite) {
-    return clipboardWrite.catch((error: unknown) => {
-      if (fallbackCopied) return
-      throw error
-    })
-  }
-  return fallbackCopied ? Promise.resolve() : Promise.reject(new Error('Clipboard access is unavailable.'))
-}
-
-function copyWithExecCommand(text: string): boolean {
-  const input = document.createElement('textarea')
-  input.value = text
-  input.setAttribute('readonly', '')
-  input.style.position = 'fixed'
-  input.style.opacity = '0'
-  document.body.append(input)
-  input.select()
-  input.setSelectionRange(0, text.length)
-  let copied: boolean
-  try {
-    copied = document.execCommand('copy')
-  } catch {
-    input.remove()
-    return false
-  }
-  input.remove()
-  return copied
-}
-
 function ExpiryCell({ expiry }: { expiry: string | null }) {
   if (!expiry) return <span className={ui.muted}>Never</span>
   const days = daysUntil(expiry)
@@ -123,21 +85,23 @@ interface UsersPageProps {
 
 export function UsersPage({ showOwner }: UsersPageProps) {
   const { users, loading, error, create, update, remove, toggle } = useUsers()
-  const { summaries } = useUsage(users)
+  const { summaries, loaded: usageLoaded } = useUsage(users)
   const [editing, setEditing] = useState<User | null>(null)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<UserForm>(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
-  const [copiedId, setCopiedId] = useState<string | null>(null)
-  const [notification, setNotification] = useState<{ variant: NotificationVariant; message: string } | null>(null)
+  const [sharingId, setSharingId] = useState<string | null>(null)
+  const shareButtonRef = useRef<HTMLButtonElement>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  // Looked up on every render, so the dialog follows refreshes and closes if the user is deleted.
+  const sharing = users.find((user) => user.id === sharingId)
   const formOpen = creating || editing !== null
 
   const usedBytesById = useMemo(
-    () => new Map(summaries.map((summary) => [summary.userId, summary.totalBytes])),
-    [summaries],
+    () => new Map(usageLoaded ? summaries.map((summary) => [summary.userId, summary.totalBytes]) : []),
+    [summaries, usageLoaded],
   )
 
   const counts = useMemo(() => {
@@ -205,6 +169,16 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     setCreating(false)
   }
 
+  function openShare(userId: string, button: HTMLButtonElement) {
+    shareButtonRef.current = button
+    setSharingId(userId)
+  }
+
+  function closeShare() {
+    setSharingId(null)
+    shareButtonRef.current?.focus()
+  }
+
   function closeForm() { setEditing(null); setCreating(false) }
 
   async function handleSave() {
@@ -229,26 +203,6 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   async function handleDelete(id: string) {
     if (!confirm('Delete this user?')) return
     await remove(id)
-  }
-
-  async function handleCopyConfigUrl(userId: string) {
-    setNotification(null)
-    const settings = settingsApi.getCached()
-    const usedFallback = settings === null
-    const origin = settings?.domain_override ? `https://${settings.domain_override}` : window.location.origin
-    try {
-      await copyTextToClipboard(`${origin}/api/v1/config/${userId}`)
-      setCopiedId(userId)
-      setTimeout(() => setCopiedId(null), 2000)
-      if (usedFallback) {
-        setNotification({
-          variant: 'warning',
-          message: 'The domain override could not be loaded. The config URL was copied using the current domain.',
-        })
-      }
-    } catch {
-      setNotification({ variant: 'error', message: 'Could not copy the config URL to the clipboard.' })
-    }
   }
 
   // Keep the list on screen while a mutation reloads it; only block on the first load.
@@ -279,7 +233,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
                   {creating ? 'New User' : `Edit — ${editing?.name}`}
                 </h3>
                 <p className={ui.cardSubtitle}>
-                  {creating ? 'The config URL is ready to copy right after saving.' : 'Changes apply to the next connection.'}
+                  {creating ? 'You can share access right after saving.' : 'Changes apply to the next connection.'}
                 </p>
               </div>
               <button type="button" className={ui.iconBtn} onClick={closeForm} aria-label="Close user form">
@@ -500,13 +454,9 @@ export function UsersPage({ showOwner }: UsersPageProps) {
                           </td>
                           <td data-label="Actions" className={ui.cellCardActions}>
                             <div className={ui.cellActions}>
-                              <button
-                                type="button"
-                                className={`${ui.btn} ${ui.btnSm} ${copiedId === u.id ? styles.copied : ''}`}
-                                onClick={() => void handleCopyConfigUrl(u.id)}
-                              >
-                                <Icon name={copiedId === u.id ? 'check' : 'link'} size={15} />
-                                {copiedId === u.id ? 'Copied!' : 'Copy Config URL'}
+                              <button type="button" className={`${ui.btn} ${ui.btnSm}`} onClick={(event) => openShare(u.id, event.currentTarget)}>
+                                <Icon name="qrCode" size={15} />
+                                Share access
                               </button>
                               <button type="button" className={ui.iconBtn} onClick={() => openEdit(u)} aria-label="Edit" title="Edit">
                                 <Icon name="pencil" size={16} />
@@ -542,12 +492,8 @@ export function UsersPage({ showOwner }: UsersPageProps) {
         </>
       )}
 
-      {notification && (
-        <Notification
-          variant={notification.variant}
-          message={notification.message}
-          onDismiss={() => setNotification(null)}
-        />
+      {sharing && (
+        <ShareAccessModal user={sharing} usedBytes={usedBytesById.get(sharing.id)} onClose={closeShare} />
       )}
     </div>
   )

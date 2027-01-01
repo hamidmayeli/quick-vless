@@ -64,10 +64,55 @@ test.describe('User management', () => {
     await page.getByRole('button', { name: 'Apply changes' }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
 
-    await page.getByRole('button', { name: 'Copy Config URL' }).click()
+    await page.getByRole('button', { name: 'Share access' }).click()
+    await page.getByRole('button', { name: 'Copy link' }).click()
 
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe(`https://links.example.com/api/v1/config/${user.id}`)
+  })
+
+  test('share dialog shows the access details and copies the QR code as an image', async ({ page, request, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const user = await createUser(request, await apiLogin(request, SUPER_ADMIN), 'ShareUser')
+    await loginAndNavigate(page)
+
+    await page.getByRole('button', { name: 'Share access' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Share access: ShareUser' })
+    await expect(dialog.getByRole('img', { name: 'QR code for ShareUser' })).toBeVisible()
+    await expect(dialog).toContainText(`/api/v1/config/${user.id}`)
+
+    await dialog.getByRole('button', { name: 'Copy QR' }).click()
+    await expect(dialog.getByRole('button', { name: 'Copied!' })).toBeVisible()
+    expect(await page.evaluate(async () => (await navigator.clipboard.read())[0].types)).toContain('image/png')
+
+    // Copying must not move keyboard focus out of the dialog, and closing must give it back.
+    await dialog.getByRole('button', { name: 'Copy link' }).press('Enter')
+    await expect(dialog.getByRole('status')).toHaveText('Link copied')
+    await expect(dialog.getByRole('button', { name: 'Copied!' })).toBeFocused()
+
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Share access' })).toBeFocused()
+  })
+
+  test('share dialog explains why access is blocked and follows changes to the user', async ({ page, request }) => {
+    const token = await apiLogin(request, SUPER_ADMIN)
+    const res = await request.post('/api/v1/users', {
+      headers: authHeader(token),
+      data: { name: 'ExpiredUser', quota: null, expiry: '2020-01-01', single_connection: true, enabled: false },
+    })
+    const user = await res.json()
+    await loginAndNavigate(page)
+
+    await page.getByRole('button', { name: 'Share access' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('This user has expired')
+    await expect(dialog).toContainText('extend the expiry date and enable them')
+    await expect(dialog).toContainText('Opening the link disconnects the device in use')
+
+    await request.delete(`/api/v1/users/${user.id}`, { headers: authHeader(token) })
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(dialog).toHaveCount(0)
   })
 
   test('applies local settings without writing an unchanged domain override', async ({ page }) => {
@@ -94,11 +139,12 @@ test.describe('User management', () => {
     await page.route('**/api/v1/settings', (route) => route.abort())
     await loginAndNavigate(page)
 
-    await page.getByRole('button', { name: 'Copy Config URL' }).click()
+    await page.getByRole('button', { name: 'Share access' }).click()
+    await page.getByRole('button', { name: 'Copy link' }).click()
 
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe(`${new URL(page.url()).origin}/api/v1/config/${user.id}`)
-    await expect(page.getByRole('alert')).toContainText('copied using the current domain')
+    await expect(page.getByRole('alert')).toContainText('uses the current domain')
   })
 
   test('refreshes users when the page becomes visible again', async ({ page }) => {

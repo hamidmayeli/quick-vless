@@ -18,7 +18,7 @@ RUN dotnet publish API/API.csproj -c Release -a $TARGETARCH -o /publish
 FROM --platform=$BUILDPLATFORM node:26-slim AS frontend-build
 RUN npm install -g pnpm
 WORKDIR /app
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN --mount=type=cache,id=quick-vless-pnpm,target=/root/.local/share/pnpm/store \
 	pnpm config set store-dir /root/.local/share/pnpm/store && \
 	pnpm install --frozen-lockfile
