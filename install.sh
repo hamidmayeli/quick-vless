@@ -436,8 +436,9 @@ step_download_files() {
   done < "$manifest"
   rm -f "$manifest"
 
-  chmod +x "$DEPLOY_DIR/update.sh" "$DEPLOY_DIR/xray-run.sh" "$DEPLOY_DIR/renew-vpn-certificate.sh" \
-    "$DEPLOY_DIR/secure-ssh.sh"
+  chmod +x "$DEPLOY_DIR/update.sh" "$DEPLOY_DIR/xray-run.sh" "$DEPLOY_DIR/renew-vpn-certificate.sh"
+  # Branches from before this script was added don't have it.
+  [[ ! -f "$DEPLOY_DIR/secure-ssh.sh" ]] || chmod +x "$DEPLOY_DIR/secure-ssh.sh"
   info "All deployment files downloaded."
 }
 
@@ -1268,7 +1269,9 @@ main() {
   if [[ "$PARAM_BRANCH" != "main" || "$PARAM_IMAGE_TAG" != "latest" ]]; then
     echo "  Installed from branch ${PARAM_BRANCH} with app image tag ${PARAM_IMAGE_TAG}"
   fi
-  echo "  Optional, SSH keys only (no passwords): sudo bash ${DEPLOY_DIR}/secure-ssh.sh --help"
+  if [[ -f "$DEPLOY_DIR/secure-ssh.sh" ]]; then
+    echo "  Optional, SSH keys only (no passwords): sudo bash ${DEPLOY_DIR}/secure-ssh.sh --help"
+  fi
   echo "  Documentation: https://github.com/hamidmayeli/quick-vless/blob/${PARAM_BRANCH}/docs/hosting.md"
   echo "============================================================"
 }

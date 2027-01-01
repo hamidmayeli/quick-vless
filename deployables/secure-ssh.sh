@@ -61,6 +61,8 @@ done
 
 [[ $EUID -eq 0 ]] || die "Run this as root, e.g. with sudo."
 SSHD="$(command -v sshd || echo /usr/sbin/sshd)"
+# An account that doesn't exist. What applies to it applies to everyone without a rule of their own.
+OTHER_USER=easy-xray-check
 [[ -x "$SSHD" ]] || die "The OpenSSH server (sshd) is not installed."
 # sshd won't check its config without this; it can be missing while systemd socket activation is waiting.
 mkdir -p /run/sshd
@@ -76,6 +78,7 @@ flock -n 9 || die "This script is already running, maybe in a session that lost 
 
 # The value sshd uses for an account connecting from a typical address. Match blocks for particular
 # addresses or ports don't show up here; password_match_rules finds those.
+# Always names a full connection: without one, sshd refuses configs with some kinds of Match block.
 effective() { # user setting
   "$SSHD" -T -C "user=$1,host=client,addr=192.0.2.1,laddr=127.0.0.1,lport=22" |
     awk -v key="$2" '$1 == key { sub(/^[^ ]+ /, ""); print }'
@@ -85,54 +88,69 @@ password_login_on() { # user
   [[ "$(effective "$1" passwordauthentication)" != no || "$(effective "$1" kbdinteractiveauthentication)" != no ]]
 }
 
+# The login account can have a rule of its own, so it says nothing about the others.
+passwords_configured() { password_login_on "$OTHER_USER" || password_login_on "$LOGIN_USER"; }
+
 # Match blocks that turn passwords on for some connections, as "file: Match ...".
 password_match_rules() { # file [enclosing Match]
-  local file="$1" match="${2:-}" line pattern included
-  local -a words
+  local file="$1" match="${2:-}" line key rest word included
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%%#*}"
-    read -r -a words <<<"${line//[=\"]/ }"
-    [[ ${#words[@]} -gt 1 ]] || continue
-    case "${words[0],,}" in
-      match) match="${words[*]}" ;;
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*([A-Za-z]+)[[:space:]]*=?[[:space:]]*(.*)$ ]] || continue
+    key="${BASH_REMATCH[1],,}"
+    rest="${BASH_REMATCH[2]}"
+    case "$key" in
+      match) match="Match $rest" ;;
       include)
-        for pattern in "${words[@]:1}"; do
-          [[ "$pattern" == /* ]] || pattern="/etc/ssh/$pattern"
-          # shellcheck disable=SC2086  # Include takes wildcards.
-          for included in $pattern; do
+        # Several paths can follow, quoted if they contain spaces.
+        while [[ "$rest" =~ ^[[:space:]]*(\"([^\"]*)\"|([^[:space:]\"]+))(.*)$ ]]; do
+          word="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+          rest="${BASH_REMATCH[4]}"
+          [[ "$word" == /* ]] || word="/etc/ssh/$word"
+          while IFS= read -r included; do
             if [[ -f "$included" ]]; then password_match_rules "$included" "$match"; fi
-          done
+          done <<<"$(compgen -G "$word" || true)"
         done ;;
       passwordauthentication|kbdinteractiveauthentication|challengeresponseauthentication)
-        if [[ -n "$match" && "${words[1],,}" != no ]]; then echo "$file: $match"; fi ;;
+        if [[ -n "$match" && ! "${rest,,}" =~ ^\"?no\"?[[:space:]]*$ ]]; then echo "$file: $match"; fi ;;
     esac
   done <"$file"
 }
 
 # Login methods the running server offers on each address it listens on. Unlike the config files,
-# this includes options sshd was started with.
+# this includes options sshd was started with. Also asks for an account that doesn't exist, which
+# shows what accounts without rules of their own get.
 offered_methods() {
-  local address host
+  local address host user
   while read -r address; do
     host="${address%:*}"
     host="${host//[\[\]]/}"
     case "$host" in 0.0.0.0) host=127.0.0.1 ;; ::) host=::1 ;; esac
-    ssh -F /dev/null -p "${address##*:}" -l "$LOGIN_USER" -o BatchMode=yes -o PreferredAuthentications=none \
-      -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 "$host" true </dev/null 2>&1 |
-      sed -n 's/.*Permission denied (\(.*\)).*/\1/p' || true
-  done <<<"$("$SSHD" -T | awk '$1 == "listenaddress" { print $2 }')"
+    for user in "$LOGIN_USER" "$OTHER_USER"; do
+      ssh -F /dev/null -p "${address##*:}" -l "$user" -o BatchMode=yes -o PreferredAuthentications=none \
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 "$host" true </dev/null 2>&1 |
+        sed -n 's/.*Permission denied (\(.*\)).*/\1/p' || true
+    done
+  done <<<"$(effective "$OTHER_USER" listenaddress)"
 }
 
-# Gives up if the running server still offers passwords. A reload takes a moment, so it tries a few times.
-check_running_server() {
-  local methods="" attempt
-  for attempt in 1 2 3 4 5; do
+# Prints keys, passwords or unknown. A reload takes a moment, so anything but keys is tried again.
+running_server_accepts() {
+  local methods attempt result=unknown
+  for attempt in 1 2 3 4; do
+    [[ "$attempt" -eq 1 ]] || sleep 1
     methods="$(offered_methods)"
-    [[ "$methods" =~ (^|,|$'\n')(password|keyboard-interactive)(,|$'\n'|$) ]] || break
-    [[ "$attempt" -lt 5 ]] || die "The running SSH server still offers password login. It may be started with its own options: check SSHD_OPTS in /etc/default/ssh."
-    sleep 1
+    if [[ -z "$methods" ]]; then
+      result=unknown
+    elif [[ "$methods" =~ (^|,|$'\n')(password|keyboard-interactive)(,|$'\n'|$) ]]; then
+      result=passwords
+    else
+      result=keys
+      break
+    fi
   done
-  [[ -n "$methods" ]] || warn "Could not connect to the SSH server from here to check which login methods it offers."
+  echo "$result"
 }
 
 # Reloading keeps open sessions. Fails if nothing could be told to re-read its config.
@@ -343,18 +361,21 @@ EOF
 chmod 644 "$DROPIN"
 
 "$SSHD" -t || die "sshd rejected the new settings."
-if password_login_on "$LOGIN_USER" || [[ "$(effective "$LOGIN_USER" pubkeyauthentication)" != yes ]]; then
+if passwords_configured || [[ "$(effective "$LOGIN_USER" pubkeyauthentication)" != yes ]]; then
   die "Another SSH setting overrides the new ones. Look for a Match block, a file in $DROPIN_DIR that sorts before ${DROPIN##*/}, or a setting above the 'Include $DROPIN_DIR/*.conf' line in /etc/ssh/sshd_config. That line may also be missing."
 fi
 reload_sshd || die "Could not reload the SSH server."
 MATCH_RULES="$(password_match_rules /etc/ssh/sshd_config)"
-# A rule for local addresses would make this connection look wrong, and the rules are reported anyway.
-[[ -n "$MATCH_RULES" ]] || check_running_server
+SERVER_ACCEPTS="$(running_server_accepts)"
+# With Match rules, passwords can be on for this connection on purpose. The end of the script reports that.
+if [[ "$SERVER_ACCEPTS" == passwords && -z "$MATCH_RULES" ]]; then
+  die "The running SSH server still offers password login. It may be started with its own options: check SSHD_OPTS in /etc/default/ssh."
+fi
 
 if [[ "$ASSUME_YES" != true ]]; then
   cat <<EOF
 
-Password login is now off. Keep this session open and test the key from a NEW terminal on your computer:
+The new SSH settings are active. Keep this session open and test the key from a NEW terminal on your computer:
 
   ssh -o ControlPath=none -o PreferredAuthentications=publickey $LOGIN_USER@YOUR_SERVER
 
@@ -370,15 +391,21 @@ EOF
   done
   [[ "$answer" == [Yy][Ee][Ss] ]] || exit 1
   # Something else may have changed the settings while this waited.
-  if [[ ! -f "$DROPIN" ]] || password_login_on "$LOGIN_USER"; then die "The SSH settings changed in the meantime. Run this again."; fi
+  if [[ ! -f "$DROPIN" ]] || passwords_configured; then die "The SSH settings changed in the meantime. Run this again."; fi
 fi
 trap - EXIT HUP INT TERM
 rm -f "$BACKUP"
 
 if [[ -n "$MATCH_RULES" ]]; then
-  warn "Password login is off, except where these rules in the SSH configuration turn it on:"
+  warn "The change is in place, but these rules in the SSH configuration still turn password login on for some connections:"
   while IFS= read -r line; do echo "        $line" >&2; done <<<"$MATCH_RULES"
-else
+  if [[ "$SERVER_ACCEPTS" == passwords ]]; then
+    warn "The running SSH server offers password login to this machine. If none of these rules explains that, it may be on for everyone: check SSHD_OPTS in /etc/default/ssh."
+  fi
+fi
+if [[ "$SERVER_ACCEPTS" == unknown ]]; then
+  warn "The change is in place, but the running SSH server could not be reached from here to confirm that it only accepts keys. Try a password login yourself."
+elif [[ -z "$MATCH_RULES" ]]; then
   info "Done. SSH accepts keys only."
 fi
 info "To undo this: sudo bash $0 --revert"
