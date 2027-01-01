@@ -95,6 +95,16 @@ public sealed class AdminRepository(IConfiguration config)
             return (true, true);
         });
 
+    /// <summary>Replaces every admin. Those who already exist stay signed in.</summary>
+    public Task ReplaceAllAsync(List<Admin> newAdmins) =>
+        MutateAsync(admins =>
+        {
+            foreach (var admin in newAdmins) admin.RefreshTokens = Find(admins, admin.Username)?.RefreshTokens ?? [];
+            admins.Clear();
+            admins.AddRange(newAdmins);
+            return (true, true);
+        });
+
     public Task<bool> DeleteAsync(string username) =>
         MutateAsync(admins =>
         {
@@ -137,17 +147,8 @@ public sealed class AdminRepository(IConfiguration config)
         return await JsonSerializer.DeserializeAsync<List<Admin>>(stream, _json) ?? [];
     }
 
-    // Writes to a temp file and swaps it in, so a crash mid-write never leaves a truncated admins.json.
-    private async Task SaveAllAsync(List<Admin> admins)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var tempPath = _path + ".tmp";
-        await using (var stream = File.Create(tempPath))
-        {
-            await JsonSerializer.SerializeAsync(stream, admins, _json);
-        }
-        File.Move(tempPath, _path, overwrite: true);
-    }
+    private Task SaveAllAsync(List<Admin> admins) =>
+        AtomicFile.WriteAsync(_path, stream => JsonSerializer.SerializeAsync(stream, admins, _json));
 
     private static Admin? Find(List<Admin> admins, string username) =>
         admins.FirstOrDefault(a => IsSameUsername(a.Username, username));

@@ -115,4 +115,30 @@ public sealed class UserRepositoryTests : IDisposable
         Assert.Equal(before, await reader.ReadToEndAsync());
         Assert.Equal(2, (await repo.GetAllAsync()).Count);
     }
+
+    [Fact]
+    public async Task Update_ChangesAtTheSameTime_AreAllKept()
+    {
+        var repo = CreateRepo();
+        await repo.AddAsync(UserCreatedBy("first", "root"));
+
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => repo.UpdateAsync("first", u => u.Quota = (u.Quota ?? 0) + 1))));
+
+        Assert.Equal(20, (await repo.GetByIdAsync("first"))!.Quota);
+        Assert.Null(await repo.UpdateAsync("unknown", u => u.Enabled = true));
+    }
+
+    [Fact]
+    public async Task Saving_KeepsThePermissionsOfTheFile()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var repo = CreateRepo();
+        await repo.AddAsync(UserCreatedBy("first", "root"));
+        const UnixFileMode onlyOwner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        File.SetUnixFileMode(UsersPath, onlyOwner);
+
+        await repo.AddAsync(UserCreatedBy("second", "root"));
+
+        Assert.Equal(onlyOwner, File.GetUnixFileMode(UsersPath));
+    }
 }

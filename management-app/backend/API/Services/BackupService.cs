@@ -35,7 +35,6 @@ public sealed partial class BackupService(
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
-    private readonly string _adminsPath = config["Storage:AdminsPath"] ?? "/data/admins.json";
     private readonly string _usageDir = config["Storage:UsageHistoryDir"] ?? "/data/usage_history";
 
     [GeneratedRegex(@"^usage_history/[0-9]{8}\.csv\z")]
@@ -99,7 +98,7 @@ public sealed partial class BackupService(
             // From here on the import finishes even if the browser disconnects.
             var oldUsers = await users.GetAllAsync();
             await users.SaveAllAsync(newUsers);
-            await ReplaceAdminsAsync(newAdmins);
+            await admins.ReplaceAllAsync(newAdmins);
             ReplaceUsage(usageFiles);
             if (newSettings is not null)
                 await settings.UpdateAsync(s =>
@@ -121,21 +120,9 @@ public sealed partial class BackupService(
     /// <summary>Applies the saved profile with the new users. Returns a warning when that failed, in which case Xray keeps its previous config.</summary>
     private async Task<string?> RegenerateXrayConfigAsync(List<User> oldUsers)
     {
-        foreach (var user in oldUsers)
-            await runtime.UserRemovedAsync(user);
+        var synced = await runtime.SyncAsync([.. oldUsers.Select(u => (u.Id, u.Secret))]);
         await runtime.InitializeAsync();
-        return runtime.LastError;
-    }
-
-    /// <summary>Admins who are in the backup too stay signed in.</summary>
-    private async Task ReplaceAdminsAsync(List<Admin> newAdmins)
-    {
-        var sessions = (await admins.GetAllAsync()).ToDictionary(a => a.Username, a => a.RefreshTokens, StringComparer.OrdinalIgnoreCase);
-        foreach (var admin in newAdmins) admin.RefreshTokens = sessions.GetValueOrDefault(admin.Username) ?? [];
-
-        var tempPath = _adminsPath + ".import";
-        await File.WriteAllTextAsync(tempPath, JsonSerializer.Serialize(newAdmins, _json));
-        File.Move(tempPath, _adminsPath, overwrite: true);
+        return runtime.LastError ?? (synced ? null : "Xray did not accept every change to the users. The server tries again every few minutes.");
     }
 
     private void ReplaceUsage(FileInfo[] newFiles)

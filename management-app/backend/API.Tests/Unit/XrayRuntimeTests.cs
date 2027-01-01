@@ -135,7 +135,7 @@ public sealed class XrayRuntimeTests : IDisposable
         Assert.Equal(RuntimeFile("structure.sha256"), Assert.Single(_monitor.WaitedFor));
 
         _xray.Calls.Clear();
-        await runtime.UserAddedAsync(await AddUserAsync("bob"));
+        await SyncAsync(runtime, await AddUserAsync("bob"));
         Assert.Equal(new[] { ("add", "secret-bob", "vless-cf", "") }, _xray.Calls.ToArray());
         Assert.NotNull(user);
     }
@@ -229,7 +229,7 @@ public sealed class XrayRuntimeTests : IDisposable
         var switching = runtime.ActivateAsync(TestProfiles.WebSocket);
         await _monitor.Entered.Task;
         var bob = await AddUserAsync("bob");
-        var change = runtime.UserAddedAsync(bob);
+        var change = SyncAsync(runtime, bob);
         await Task.Delay(100);
         Assert.False(change.IsCompleted);
 
@@ -250,12 +250,11 @@ public sealed class XrayRuntimeTests : IDisposable
         var alice = await AddUserAsync("alice");
         _xray.Calls.Clear();
 
-        await runtime.UserAddedAsync(alice);
+        await SyncAsync(runtime, alice);
         Assert.Single(ClientsOf(RuntimeConfig(), "vless-in"));
 
-        alice.Enabled = false;
-        await _users.UpdateAsync(alice);
-        await runtime.UserUpdatedAsync(alice);
+        await _users.UpdateAsync(alice.Id, u => u.Enabled = false);
+        await SyncAsync(runtime, alice);
         Assert.Empty(ClientsOf(RuntimeConfig(), "vless-in"));
 
         Assert.Equal(
@@ -271,15 +270,71 @@ public sealed class XrayRuntimeTests : IDisposable
         await runtime.InitializeAsync();
         _xray.Calls.Clear();
 
-        alice.Secret = "rotated";
-        await _users.UpdateAsync(alice);
-        await runtime.SecretRotatedAsync(alice, "secret-alice");
+        await _users.UpdateAsync(alice.Id, u => u.Secret = "rotated");
+        await runtime.SyncAsync((alice.Id, "secret-alice"), (alice.Id, "rotated"));
 
         Assert.Equal("rotated", Assert.Single(ClientsOf(RuntimeConfig(), "vless-in"))!["id"]!.GetValue<string>());
         Assert.Equal(
             new[] { ("remove", "secret-alice", "vless-in", ""), ("add", "rotated", "vless-in", "xtls-rprx-vision") },
             _xray.Calls.ToArray());
     }
+
+    [Theory]
+    [InlineData(XrayResult.Failed, false)]
+    // Not running: it reads the config file when it starts.
+    [InlineData(XrayResult.Unavailable, true)]
+    public async Task Sync_XrayDoesNotConfirm_IsSentAgainByRetry(XrayResult result, bool expected)
+    {
+        var runtime = CreateRuntime();
+        var alice = await AddUserAsync("alice");
+        await runtime.InitializeAsync();
+        await _users.DeleteAsync(alice.Id);
+        _xray.Result = result;
+
+        Assert.Equal(expected, await SyncAsync(runtime, alice));
+        Assert.Equal(["secret-alice"], _xray.Secrets);
+
+        _xray.Result = XrayResult.Done;
+        await runtime.RetryAsync();
+        Assert.Empty(_xray.Secrets);
+
+        _xray.Calls.Clear();
+        await runtime.RetryAsync();
+        Assert.Empty(_xray.Calls);
+    }
+
+    [Fact]
+    public async Task Sync_ConfigCannotBeWritten_IsDoneByRetry()
+    {
+        var runtime = CreateRuntime();
+        var alice = await AddUserAsync("alice");
+        await runtime.InitializeAsync();
+        await _users.DeleteAsync(alice.Id);
+        // A folder in the place of the temporary file makes the write fail.
+        var blocked = Directory.CreateDirectory(Path.Combine(RuntimeDir, "config.json.tmp"));
+        await Assert.ThrowsAnyAsync<Exception>(() => SyncAsync(runtime, alice));
+        blocked.Delete();
+
+        await runtime.RetryAsync();
+
+        Assert.Empty(_xray.Secrets);
+        Assert.Empty(ClientsOf(RuntimeConfig(), "vless-in"));
+    }
+
+    [Fact]
+    public async Task Sync_OnlyReportsItsOwnChanges()
+    {
+        var runtime = CreateRuntime();
+        await runtime.InitializeAsync();
+        _xray.Result = XrayResult.Failed;
+        Assert.False(await SyncAsync(runtime, await AddUserAsync("alice")));
+        _xray.Result = XrayResult.Done;
+
+        Assert.True(await SyncAsync(runtime, await AddUserAsync("bob")));
+        Assert.Equal(["secret-alice", "secret-bob"], _xray.Secrets.Order());
+    }
+
+    private static Task<bool> SyncAsync(XrayRuntime runtime, User user) => runtime.SyncAsync((user.Id, user.Secret));
 
     [Fact]
     public async Task UserChange_DoesNotTouchTheStructureHash()
@@ -288,7 +343,7 @@ public sealed class XrayRuntimeTests : IDisposable
         await runtime.InitializeAsync();
         var hash = RuntimeFile("structure.sha256");
 
-        await runtime.UserAddedAsync(await AddUserAsync("alice"));
+        await SyncAsync(runtime, await AddUserAsync("alice"));
 
         Assert.Equal(hash, RuntimeFile("structure.sha256"));
     }

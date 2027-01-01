@@ -44,17 +44,21 @@ public sealed class UserRepository(IConfiguration config)
         finally { _lock.Release(); }
     }
 
-    public async Task<User?> UpdateAsync(User updated)
+    /// <summary>
+    /// Changes the stored user in one step, so that two changes at the same time can't undo each other.
+    /// Returns the user as stored, or null when they no longer exist.
+    /// </summary>
+    public async Task<User?> UpdateAsync(string id, Action<User> change)
     {
         await _lock.WaitAsync();
         try
         {
             var users = await ReadAllAsync();
-            var idx = users.FindIndex(u => u.Id == updated.Id);
-            if (idx < 0) return null;
-            users[idx] = updated;
+            var user = users.Find(u => u.Id == id);
+            if (user is null) return null;
+            change(user);
             await WriteAllAsync(users);
-            return updated;
+            return user;
         }
         finally { _lock.Release(); }
     }
@@ -77,16 +81,18 @@ public sealed class UserRepository(IConfiguration config)
         finally { _lock.Release(); }
     }
 
-    public async Task<bool> DeleteAsync(string id)
+    /// <summary>Returns the user as they were stored, or null when they don't exist or aren't <paramref name="allowed"/>.</summary>
+    public async Task<User?> DeleteAsync(string id, Func<User, bool>? allowed = null)
     {
         await _lock.WaitAsync();
         try
         {
             var users = await ReadAllAsync();
-            var removed = users.RemoveAll(u => u.Id == id);
-            if (removed == 0) return false;
+            var user = users.Find(u => u.Id == id);
+            if (user is null || allowed?.Invoke(user) == false) return null;
+            users.Remove(user);
             await WriteAllAsync(users);
-            return true;
+            return user;
         }
         finally { _lock.Release(); }
     }
@@ -100,17 +106,10 @@ public sealed class UserRepository(IConfiguration config)
         return users;
     }
 
-    // Writes to a temp file and swaps it in, so a crash mid-write never leaves a truncated users.json.
-    private async Task WriteAllAsync(List<User> users)
+    private Task WriteAllAsync(List<User> users)
     {
         NormalizeOwners(users);
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var tempPath = _path + ".tmp";
-        await using (var stream = File.Create(tempPath))
-        {
-            await JsonSerializer.SerializeAsync(stream, users, _json);
-        }
-        File.Move(tempPath, _path, overwrite: true);
+        return AtomicFile.WriteAsync(_path, stream => JsonSerializer.SerializeAsync(stream, users, _json));
     }
 
     private static void NormalizeOwners(IEnumerable<User> users)

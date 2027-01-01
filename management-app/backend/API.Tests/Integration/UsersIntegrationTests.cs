@@ -184,6 +184,46 @@ public sealed class UsersIntegrationTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task DeletedUser_IsNeverLeftInXray()
+    {
+        var xray = new FakeXrayClient();
+        using var factory = new CustomWebApplicationFactory { TestServices = s => s.AddSingleton<IXrayClient>(xray) }.WithProfiles("vless-reality");
+        var client = await TestAuth.CreateSuperAdminClientAsync(factory);
+
+        // Edited, or given a new secret, at the moment they are deleted.
+        for (var i = 0; i < 60; i++)
+        {
+            var user = await TestAuth.CreateUserAsync(client, "Alice", enabled: true);
+            var id = user.GetProperty("id").GetString();
+            await client.PutAsJsonAsync($"/api/v1/users/{id}", new { single_connection = true });
+            await Task.WhenAll(
+                client.PutAsJsonAsync($"/api/v1/users/{id}", new { name = "Renamed" }),
+                client.GetAsync($"/api/v1/config/{id}"),
+                client.DeleteAsync($"/api/v1/users/{id}"));
+        }
+
+        Assert.Empty(xray.Secrets);
+    }
+
+    [Fact]
+    public async Task DeleteUser_AfterAHalfFailedDisable_RemovesThemFromXray()
+    {
+        var xray = new FakeXrayClient();
+        using var factory = new CustomWebApplicationFactory { TestServices = s => s.AddSingleton<IXrayClient>(xray) }.WithProfiles("vless-reality");
+        var client = await TestAuth.CreateSuperAdminClientAsync(factory);
+        var user = await TestAuth.CreateUserAsync(client, "Alice", enabled: true);
+        var url = $"/api/v1/users/{user.GetProperty("id").GetString()}";
+
+        xray.Result = XrayResult.Failed;
+        Assert.Equal(HttpStatusCode.InternalServerError, (await client.PutAsJsonAsync(url, new { enabled = false })).StatusCode);
+        Assert.NotEmpty(xray.Secrets);
+        xray.Result = XrayResult.Done;
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(url)).StatusCode);
+        Assert.Empty(xray.Secrets);
+    }
+
     private async Task<string> CreateLimitedUserAsync()
     {
         var response = await _client.PostAsJsonAsync("/api/v1/users", new

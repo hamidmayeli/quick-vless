@@ -10,10 +10,19 @@ using Xray.Proxy.Vless;
 namespace API.Services;
 
 /// <summary>The Xray gRPC calls that change users on a running Xray.</summary>
+public enum XrayResult
+{
+    /// <summary>Xray has the user, or doesn't have them anymore, as asked.</summary>
+    Done,
+    /// <summary>Nothing is listening. When Xray starts, it reads the users from its config file.</summary>
+    Unavailable,
+    Failed,
+}
+
 public interface IXrayClient
 {
-    Task<bool> AddUserAsync(User user, string tag, string flow);
-    Task<bool> RemoveUserAsync(string userId, string secret, string tag);
+    Task<XrayResult> AddUserAsync(User user, string tag, string flow);
+    Task<XrayResult> RemoveUserAsync(string userId, string secret, string tag);
 
     /// <summary>True when Xray's API answers. Does not reset the usage counters.</summary>
     Task<bool> ProbeAsync();
@@ -21,6 +30,9 @@ public interface IXrayClient
 
 public sealed partial class XrayService : IXrayClient, IDisposable
 {
+    // User changes wait for each other, so a call that is never answered must not block the rest.
+    private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(10);
+
     private readonly GrpcChannel _channel;
     private readonly StatsService.StatsServiceClient _statsClient;
     private readonly HandlerService.HandlerServiceClient _handlerClient;
@@ -42,7 +54,7 @@ public sealed partial class XrayService : IXrayClient, IDisposable
         _handlerClient = new HandlerService.HandlerServiceClient(_channel);
     }
 
-    public async Task<bool> AddUserAsync(User user, string tag, string flow)
+    public async Task<XrayResult> AddUserAsync(User user, string tag, string flow)
     {
         try
         {
@@ -65,27 +77,27 @@ public sealed partial class XrayService : IXrayClient, IDisposable
                     Type = "xray.app.proxyman.command.AddUserOperation",
                     Value = ByteString.CopyFrom(addOp.ToByteArray()),
                 }
-            });
-            return true;
+            }, deadline: DateTime.UtcNow + CallTimeout);
+            return XrayResult.Done;
         }
         catch (Grpc.Core.RpcException ex) when (AlreadyExists().IsMatch(ex.Status.Detail))
         {
             _logger.LogDebug("User {Id} is already on inbound {Tag}", user.Id, tag);
-            return true;
+            return XrayResult.Done;
         }
         catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.Unavailable)
         {
             _logger.LogWarning("Xray gRPC unavailable — AddUser skipped for user {Id}", user.Id);
-            return false;
+            return XrayResult.Unavailable;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "AddUser gRPC call failed for user {Id} on inbound {Tag}", user.Id, tag);
-            return false;
+            return XrayResult.Failed;
         }
     }
 
-    public async Task<bool> RemoveUserAsync(string userId, string secret, string tag)
+    public async Task<XrayResult> RemoveUserAsync(string userId, string secret, string tag)
     {
         try
         {
@@ -98,23 +110,23 @@ public sealed partial class XrayService : IXrayClient, IDisposable
                     Type = "xray.app.proxyman.command.RemoveUserOperation",
                     Value = ByteString.CopyFrom(removeOp.ToByteArray()),
                 }
-            });
-            return true;
+            }, deadline: DateTime.UtcNow + CallTimeout);
+            return XrayResult.Done;
         }
         catch (Grpc.Core.RpcException ex) when (UserNotFound().IsMatch(ex.Status.Detail))
         {
             _logger.LogDebug("User {Id} was not on inbound {Tag}", userId, tag);
-            return true;
+            return XrayResult.Done;
         }
         catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.Unavailable)
         {
             _logger.LogWarning("Xray gRPC unavailable — RemoveUser skipped for user {Id}", userId);
-            return false;
+            return XrayResult.Unavailable;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "RemoveUser gRPC call failed for user {Id} on inbound {Tag}", userId, tag);
-            return false;
+            return XrayResult.Failed;
         }
     }
 
