@@ -162,18 +162,34 @@ public sealed class AdminRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task AddRefreshToken_RevokesGivenTokenAndPrunesExpired()
+    public async Task AddRefreshToken_EndsGivenTokenSoonAndPrunesExpired()
     {
         var repo = CreateRepo();
+        var later = DateTime.UtcNow.AddDays(1);
         await repo.CreateFirstSuperAdminAsync("root", "hash", "salt");
         await repo.AddRefreshTokenAsync("root", new() { Token = "expired", Expiry = DateTime.UtcNow.AddMinutes(-1) }, null);
-        await repo.AddRefreshTokenAsync("root", new() { Token = "old", Expiry = DateTime.UtcNow.AddDays(1) }, null);
-        await repo.AddRefreshTokenAsync("root", new() { Token = "other-device", Expiry = DateTime.UtcNow.AddDays(1) }, null);
+        await repo.AddRefreshTokenAsync("root", new() { Token = "old", Expiry = later }, null);
+        await repo.AddRefreshTokenAsync("root", new() { Token = "other-device", Expiry = later }, null);
+
+        await repo.AddRefreshTokenAsync("root", new() { Token = "new", Expiry = later }, revokeToken: "old");
+
+        var tokens = (await repo.GetByUsernameAsync("root"))!.RefreshTokens.ToDictionary(t => t.Token, t => t.Expiry);
+        Assert.Equal(["new", "old", "other-device"], tokens.Keys.Order());
+        Assert.Equal(DateTime.UtcNow.AddMinutes(2), tokens["old"], TimeSpan.FromSeconds(30));
+        Assert.Equal(later, tokens["other-device"]);
+    }
+
+    [Fact]
+    public async Task AddRefreshToken_NeverMakesTheGivenTokenLastLonger()
+    {
+        var repo = CreateRepo();
+        var soon = DateTime.UtcNow.AddMinutes(1);
+        await repo.CreateFirstSuperAdminAsync("root", "hash", "salt");
+        await repo.AddRefreshTokenAsync("root", new() { Token = "old", Expiry = soon }, null);
 
         await repo.AddRefreshTokenAsync("root", new() { Token = "new", Expiry = DateTime.UtcNow.AddDays(1) }, revokeToken: "old");
 
-        var tokens = (await repo.GetByUsernameAsync("root"))!.RefreshTokens.Select(t => t.Token).Order().ToArray();
-        Assert.Equal(new[] { "new", "other-device" }, tokens);
+        Assert.Equal(soon, (await repo.GetByUsernameAsync("root"))!.RefreshTokens.Single(t => t.Token == "old").Expiry);
     }
 
     [Fact]

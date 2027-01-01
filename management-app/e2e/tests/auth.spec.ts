@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { expiringToken } from './helpers'
 
 test.describe('Auth flow', () => {
   test('login page renders', async ({ page }) => {
@@ -39,22 +40,16 @@ test.describe('Auth flow', () => {
       data: { username: 'admin', password: 'password123' },
     })
     const { access_token } = await loginResponse.json()
-    const [header, payload, signature] = access_token.split('.')
-    const expiringToken = [
-      header,
-      Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(payload, 'base64url').toString()), exp: Math.floor(Date.now() / 1000) + 10 }))
-        .toString('base64url'),
-      signature,
-    ].join('.')
+    const expiring = expiringToken(access_token)
 
     await page.goto('/users')
-    await page.evaluate((token) => localStorage.setItem('access_token', token), expiringToken)
+    await page.evaluate((token) => localStorage.setItem('access_token', token), expiring)
     const refreshRequest = page.waitForRequest((request) => request.url().endsWith('/api/v1/auth/refresh'))
     await page.reload()
     await refreshRequest
 
     await expect(page).toHaveURL('/users')
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('access_token'))).not.toBe(expiringToken)
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('access_token'))).not.toBe(expiring)
   })
 
   test('wrong password shows error and stays on login', async ({ page }) => {

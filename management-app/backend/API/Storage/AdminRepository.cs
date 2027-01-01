@@ -13,6 +13,13 @@ public sealed class AdminRepository(IConfiguration config)
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
+
+    /// <summary>
+    /// How long a used refresh token still works. The browser only has the old one when the answer with the
+    /// new one got lost, or when two tabs renew at the same time.
+    /// </summary>
+    private static readonly TimeSpan UsedTokenLifetime = TimeSpan.FromMinutes(2);
+
     private static readonly SemaphoreSlim _lock = new(1, 1);
 
     // Reads take the lock too: every write replaces the file, and Windows refuses to replace an open file.
@@ -71,13 +78,19 @@ public sealed class AdminRepository(IConfiguration config)
             return (admin, true);
         });
 
-    /// <summary>Stores a refresh token, dropping expired ones and <paramref name="revokeToken"/>. Returns false when the admin no longer exists.</summary>
+    /// <summary>
+    /// Stores a refresh token and drops expired ones. <paramref name="revokeToken"/> stops working shortly after
+    /// its first use; using it again doesn't extend that. Returns false when the admin no longer exists.
+    /// </summary>
     public Task<bool> AddRefreshTokenAsync(string username, RefreshTokenEntry entry, string? revokeToken) =>
         MutateAsync(admins =>
         {
             var admin = Find(admins, username);
             if (admin is null) return (false, false);
-            admin.RefreshTokens.RemoveAll(rt => rt.Expiry <= DateTime.UtcNow || rt.Token == revokeToken);
+            var now = DateTime.UtcNow;
+            admin.RefreshTokens.RemoveAll(rt => rt.Expiry <= now);
+            var used = admin.RefreshTokens.Find(rt => rt.Token == revokeToken);
+            if (used is not null && used.Expiry > now + UsedTokenLifetime) used.Expiry = now + UsedTokenLifetime;
             admin.RefreshTokens.Add(entry);
             return (true, true);
         });

@@ -34,6 +34,13 @@ export async function openAs(page: Page, credentials: Credentials, path: string)
   return token
 }
 
+/** The same access token, but about to expire, so the app renews it before its next request. */
+export function expiringToken(token: string): string {
+  const [header, payload, signature] = token.split('.')
+  const claims = { ...JSON.parse(Buffer.from(payload, 'base64url').toString()), exp: Math.floor(Date.now() / 1000) + 10 }
+  return [header, Buffer.from(JSON.stringify(claims)).toString('base64url'), signature].join('.')
+}
+
 export async function signInThroughForm(page: Page, { username, password }: Credentials) {
   await page.getByLabel('Username').fill(username)
   await page.getByLabel('Password').fill(password)
