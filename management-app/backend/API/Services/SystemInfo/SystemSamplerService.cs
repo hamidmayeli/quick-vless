@@ -10,9 +10,10 @@ public sealed class SystemSamplerService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Loading a month of history takes a moment; don't hold up the start of the app.
+        // The charts are drawn from memory, so bring back the history from before the restart.
+        // In the background: a month of it takes a moment, and the app shouldn't wait for that.
         await Task.Yield();
-        Try(history.Load);
+        Try(() => history.Load(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
         Try(() => reader.Read(0));
 
         // An early first sample, so the page has something to show right after a start.

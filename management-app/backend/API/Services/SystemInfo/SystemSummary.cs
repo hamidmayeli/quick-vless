@@ -71,17 +71,27 @@ public static class SystemSummary
         static bool IsLongEnough(SystemSample s) => s.Seconds >= SystemInfoOptions.MinSampleSeconds;
         var cpuPeaks = cpu.Any(IsLongEnough) ? cpu.Where(IsLongEnough) : cpu;
         var netPeaks = net.Any(IsLongEnough) ? net.Where(IsLongEnough).ToList() : net;
-        var netSeconds = net.Sum(s => s.Seconds);
+
+        double? cpuAvg = cpu.Count == 0 ? null : Math.Round(cpu.Sum(s => s.CpuPercent!.Value * s.Seconds) / cpu.Sum(s => s.Seconds), 1);
+        var (receivedAvg, receivedMax) = Speed(s => s.ReceivedBytes!.Value);
+        var (sentAvg, sentMax) = Speed(s => s.SentBytes!.Value);
         return new SystemPoint(
             time,
-            cpu.Count == 0 ? null : Math.Round(cpu.Sum(s => s.CpuPercent!.Value * s.Seconds) / cpu.Sum(s => s.Seconds), 1),
-            cpuPeaks.Max(s => s.CpuPercent),
+            cpuAvg,
+            NotBelow(cpuAvg, cpuPeaks.Max(s => s.CpuPercent)),
             (long)bucket.Average(s => (double)s.MemoryUsed),
             bucket.Max(s => s.MemoryUsed),
             bucket.Max(s => s.DiskUsed),
-            net.Count == 0 ? null : Math.Round(net.Sum(s => s.ReceivedBytes!.Value) / netSeconds),
-            netPeaks.Max(s => (double?)Math.Round(s.ReceivedBytes!.Value / s.Seconds)),
-            net.Count == 0 ? null : Math.Round(net.Sum(s => s.SentBytes!.Value) / netSeconds),
-            netPeaks.Max(s => (double?)Math.Round(s.SentBytes!.Value / s.Seconds)));
+            receivedAvg, receivedMax, sentAvg, sentMax);
+
+        // A short sample can lift the average above the highest remaining peak.
+        static double? NotBelow(double? average, double? peak) => average > peak ? average : peak;
+
+        (double? Average, double? Peak) Speed(Func<SystemSample, long> bytes)
+        {
+            if (net.Count == 0) return (null, null);
+            var average = Math.Round(net.Sum(bytes) / net.Sum(s => s.Seconds));
+            return (average, NotBelow(average, Math.Round(netPeaks.Max(s => bytes(s) / s.Seconds))));
+        }
     }
 }

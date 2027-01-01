@@ -65,12 +65,21 @@ public class SystemSummaryTests
         var range = Range("1h");
         var start = SystemSummary.Start(range, Now);
         var points = SystemSummary.Summarize(
-            [Sample(start, 100, received: 9000, seconds: 1), Sample(start + 15, 20, received: 150), Sample(start + 60, 70, received: 50, seconds: 1)],
+            [
+                Sample(start, 100, received: 9000, seconds: 1), Sample(start + 15, 20, received: 150),
+                Sample(start + 60, 70, received: 50, seconds: 1),
+                Sample(start + 120, 100, received: 900, seconds: 1), Sample(start + 135, 10, received: 15), Sample(start + 150, 60, received: 1500),
+            ],
             range, Now);
-        Assert.Equal(20, points[0].CpuMax);
-        Assert.Equal(10, points[0].ReceivedMax);
+        // (100·1 + 20·15) / 16: the peak is never below the average.
+        Assert.Equal(25, points[0].CpuAvg);
+        Assert.Equal(25, points[0].CpuMax);
+        Assert.Equal(572, points[0].ReceivedAvg);
+        Assert.Equal(572, points[0].ReceivedMax);
         Assert.Equal(70, points[1].CpuMax);
         Assert.Equal(50, points[1].ReceivedMax);
+        Assert.Equal(60, points[2].CpuMax);
+        Assert.Equal(100, points[2].ReceivedMax);
     }
 
     [Theory]

@@ -19,13 +19,14 @@ public sealed class SystemHistory(SystemInfoOptions options)
         get { lock (_lock) return _latest; }
     }
 
-    public void Load()
+    public void Load(long now)
     {
         Directory.CreateDirectory(options.HistoryDir);
-        DeleteOldFiles(DayFiles());
+        DeleteOldFiles(DayFiles(), now);
         lock (_lock)
         {
-            foreach (var file in DayFiles())
+            // Files from after today were written with a wrong clock. They go first, so the limit drops them first.
+            foreach (var file in DayFiles().OrderBy(f => !IsAfter(f, now)))
                 foreach (var line in File.ReadLines(file))
                     if (TryParseLine(line, out var sample)) Enqueue(sample);
         }
@@ -42,7 +43,7 @@ public sealed class SystemHistory(SystemInfoOptions options)
         Directory.CreateDirectory(options.HistoryDir);
         var file = Path.Combine(options.HistoryDir, $"{Day(sample.Time)}.csv");
         // Before writing: on a full disk, this is what makes room again.
-        if (!File.Exists(file)) DeleteOldFiles([.. DayFiles(), file]);
+        if (!File.Exists(file)) DeleteOldFiles([.. DayFiles(), file], sample.Time);
         File.AppendAllText(file, Format(sample) + "\n");
     }
 
@@ -58,10 +59,15 @@ public sealed class SystemHistory(SystemInfoOptions options)
         while (_samples.Count > (options.HistoryDays + 1) * SamplesPerDay) _samples.Dequeue();
     }
 
-    private void DeleteOldFiles(List<string> files)
+    /// <summary>Counts files from after today separately, so they can't push out the real history.</summary>
+    private void DeleteOldFiles(List<string> files, long now)
     {
-        foreach (var file in files.Order(StringComparer.Ordinal).SkipLast(options.HistoryDays + 1)) File.Delete(file);
+        foreach (var group in files.Order(StringComparer.Ordinal).GroupBy(f => IsAfter(f, now)))
+            foreach (var file in group.SkipLast(options.HistoryDays + 1)) File.Delete(file);
     }
+
+    private static bool IsAfter(string file, long now) =>
+        string.CompareOrdinal(Path.GetFileNameWithoutExtension(file), Day(now)) > 0;
 
     private List<string> DayFiles() => Directory.GetFiles(options.HistoryDir, "*.csv")
         .Where(f => Path.GetFileNameWithoutExtension(f) is { Length: 8 } name && name.All(char.IsAsciiDigit))

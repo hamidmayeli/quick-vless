@@ -53,6 +53,25 @@ public sealed class SystemIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task System_LeavesSamplesFromTheFutureOutOfTheTotals()
+    {
+        var now = DateTimeOffset.UtcNow;
+        string Line(DateTimeOffset time, int bytes) => $"{time.ToUnixTimeSeconds()},15,1,1,1,1,1,{bytes},{bytes}\n";
+        _factory.SeedFile($"system_history/{now:yyyyMMdd}.csv", Line(now.AddMinutes(-5), 100) + Line(now.AddMinutes(50), 999));
+        var super = await SuperAsync();
+
+        JsonElement body = default;
+        for (var i = 0; i < 50; i++)
+        {
+            body = await super.GetFromJsonAsync<JsonElement>("/api/v1/system?range=1h");
+            if (body.GetProperty("received_total").GetInt64() > 0) break;
+            await Task.Delay(100);
+        }
+        Assert.Equal(100, body.GetProperty("received_total").GetInt64());
+        Assert.Equal(100, body.GetProperty("sent_total").GetInt64());
+    }
+
+    [Fact]
     public async Task System_OffersOnlyPeriodsWithinTheKeptHistory()
     {
         _factory.Settings["System:HistoryDays"] = "1";

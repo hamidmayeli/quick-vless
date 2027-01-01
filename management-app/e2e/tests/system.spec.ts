@@ -76,6 +76,33 @@ test.describe('System page', () => {
     await expect(chart).not.toContainText('0 MB')
   })
 
+  test('waits for a slow answer, but asks again when coming back to the page', async ({ page }) => {
+    await page.clock.install()
+    await openAs(page, SUPER_ADMIN, '/users')
+    const held: (() => void)[] = []
+    await page.route('**/api/v1/system?*', async (route) => {
+      await new Promise<void>((resolve) => held.push(resolve))
+      // Fails for a request the page no longer waits for.
+      await route.continue().catch(() => {})
+    })
+    await page.getByRole('link', { name: 'System' }).click()
+    await expect.poll(() => held.length).toBe(1)
+
+    // A refresh is due, but the first answer is still on its way.
+    await page.clock.runFor(20_000)
+    await page.waitForTimeout(300)
+    expect(held).toHaveLength(1)
+
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect.poll(() => held.length).toBe(2)
+    held[1]()
+    await expect(page.getByRole('group', { name: 'Memory' })).toBeVisible()
+
+    await page.clock.runFor(15_000)
+    await expect.poll(() => held.length).toBe(3)
+    held.forEach((release) => release())
+  })
+
   test('other admins have no System page', async ({ page, request }) => {
     const superToken = await apiLogin(request, SUPER_ADMIN)
     const username = uniqueName('system-admin')

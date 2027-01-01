@@ -34,7 +34,7 @@ public sealed class SystemHistoryTests : IDisposable
 
         Assert.Equal(["20260909.csv", "20260910.csv"], Files());
         var restarted = Create();
-        restarted.Load();
+        restarted.Load(Midnight + 60);
         Assert.Equal(samples, All(restarted));
         // "Current" means measured now, not before the restart.
         Assert.Null(restarted.Latest);
@@ -71,8 +71,30 @@ public sealed class SystemHistoryTests : IDisposable
 
         Assert.Equal([Midnight - Day, Midnight, Midnight + 15], history.Between(0, Midnight + 15).Select(s => s.Time));
         var restarted = Create(days: 2);
-        restarted.Load();
+        restarted.Load(Midnight + 60);
         Assert.Equal(3, restarted.Between(0, Midnight + 15).Count);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 8)]
+    public void FilesFromAWrongClock_DoNotPushOutTheHistory(int days, int futureFiles)
+    {
+        Directory.CreateDirectory(_dir);
+        void Write(long from) => File.WriteAllLines(
+            Path.Combine(_dir, DateTimeOffset.FromUnixTimeSeconds(from).ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".csv"),
+            Enumerable.Range(0, 5_760).Select(i => SystemHistory.Format(Sample(from + i * 15))));
+        for (var day = days; day >= 0; day--) Write(Midnight - day * Day);
+        for (var day = 1; day <= futureFiles; day++) Write(Midnight + (20 + day) * Day);
+
+        var history = Create(days);
+        var now = Midnight + Day - 15;
+        history.Load(now);
+        history.Add(Sample(Midnight + Day));
+
+        // The new sample takes the place of the oldest one, which is past the period anyway.
+        Assert.Equal(days * 5_760 + 1, history.Between(Midnight + Day - days * Day, Midnight + Day).Count);
+        Assert.Equal(days + 1 + Math.Min(futureFiles, days + 1), Files().Length);
     }
 
     [Fact]
@@ -98,7 +120,7 @@ public sealed class SystemHistoryTests : IDisposable
         history.Add(Sample(Midnight + 15) with { DiskUsed = null, DiskTotal = null });
 
         var restarted = Create();
-        restarted.Load();
+        restarted.Load(Midnight + 60);
         Assert.Null(Assert.Single(All(restarted)).DiskUsed);
     }
 
@@ -110,7 +132,7 @@ public sealed class SystemHistoryTests : IDisposable
             ["", "1788998400,15,1", "x,15,1,1,1,1,1,1,1", "1788998415,,1,1,1,1,1,1,1", SystemHistory.Format(Sample(Midnight + 30))]);
 
         var history = Create();
-        history.Load();
+        history.Load(Midnight + 60);
         Assert.Equal([Midnight + 30], All(history).Select(s => s.Time));
     }
 
