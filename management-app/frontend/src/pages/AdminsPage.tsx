@@ -4,6 +4,7 @@ import { useAdmins } from '@/hooks/useAdmins'
 import { ApiError } from '@/services/api'
 import type { Admin } from '@/types'
 import { Icon } from '@/components/Icon'
+import { Notification } from '@/components/Notification'
 import ui from '@/styles/ui.module.css'
 
 // Mirrors the backend's username rule.
@@ -28,6 +29,7 @@ export function AdminsPage() {
   const [username, setUsername] = useState('')
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!creating) return
@@ -62,6 +64,16 @@ export function AdminsPage() {
     }
   }
 
+  /** The list reloads after an action, so a failure would otherwise go unnoticed. */
+  async function run(description: string, action: () => Promise<void>) {
+    setActionError(null)
+    try {
+      await action()
+    } catch {
+      setActionError(`Could not ${description}. Try again.`)
+    }
+  }
+
   async function handleDelete(admin: Admin) {
     const reassign = admin.user_count > 0
       ? ` Their ${admin.user_count === 1 ? '1 user' : `${admin.user_count} users`} will be reassigned to you.`
@@ -73,17 +85,29 @@ export function AdminsPage() {
       danger: true,
     })
     if (!confirmed) return
-    await remove(admin.username)
+    await run(`delete ${admin.username}`, () => remove(admin.username))
   }
 
+  const failedAction = actionError && (
+    <Notification variant="error" message={actionError} onDismiss={() => setActionError(null)} durationMs={0} />
+  )
+
   if (loading && admins.length === 0) return <p className={ui.state} role="status"><span className={ui.spinner} />Loading admins…</p>
-  if (error) return <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
+  if (error) {
+    return (
+      <>
+        {failedAction}
+        <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
+      </>
+    )
+  }
 
   const hasOtherAdmins = admins.some((a) => a.role !== 'super_admin')
   const pending = admins.filter((a) => a.status !== 'active').length
 
   return (
     <div className={ui.page}>
+      {failedAction}
       {creating && (
         <div className={ui.overlay} onClick={() => setCreating(false)} role="presentation">
           <form

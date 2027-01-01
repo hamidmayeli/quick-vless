@@ -7,6 +7,7 @@ import { formatQuota, parseQuota } from '@/services/quota'
 import { settingsApi } from '@/services/api'
 import { ShareAccessModal } from '@/components/ShareAccessModal'
 import { Icon } from '@/components/Icon'
+import { Notification } from '@/components/Notification'
 import { formatBytes } from '@/components/usageData'
 import ui from '@/styles/ui.module.css'
 import styles from './UsersPage.module.css'
@@ -95,6 +96,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   const [sharingId, setSharingId] = useState<string | null>(null)
   const shareButtonRef = useRef<HTMLButtonElement>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   // Looked up on every render, so the dialog follows refreshes and closes if the user is deleted.
@@ -202,6 +204,16 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     }
   }
 
+  /** The list reloads after an action, so a failure would otherwise go unnoticed. */
+  async function run(description: string, action: () => Promise<void>) {
+    setActionError(null)
+    try {
+      await action()
+    } catch {
+      setActionError(`Could not ${description}. Try again.`)
+    }
+  }
+
   async function handleDelete(user: User) {
     const confirmed = await confirm({
       title: `Delete ${user.name}?`,
@@ -210,12 +222,23 @@ export function UsersPage({ showOwner }: UsersPageProps) {
       danger: true,
     })
     if (!confirmed) return
-    await remove(user.id)
+    await run(`delete ${user.name}`, () => remove(user.id))
   }
+
+  const failedAction = actionError && (
+    <Notification variant="error" message={actionError} onDismiss={() => setActionError(null)} durationMs={0} />
+  )
 
   // Keep the list on screen while a mutation reloads it; only block on the first load.
   if (loading && users.length === 0) return <p className={ui.state} role="status"><span className={ui.spinner} />Loading users…</p>
-  if (error) return <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
+  if (error) {
+    return (
+      <>
+        {failedAction}
+        <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
+      </>
+    )
+  }
 
   const statusOptions: { value: StatusFilter; label: string; count: number }[] = [
     { value: 'all', label: 'All', count: counts.total },
@@ -225,6 +248,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
 
   return (
     <div className={ui.page}>
+      {failedAction}
       {formOpen && (
         <div className={ui.overlay} onClick={closeForm} role="presentation">
           <form
@@ -472,7 +496,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
                               <button
                                 type="button"
                                 className={ui.iconBtn}
-                                onClick={() => void toggle(u)}
+                                onClick={() => void run(`${u.enabled ? 'disable' : 'enable'} ${u.name}`, () => toggle(u))}
                                 aria-label={u.enabled ? 'Disable' : 'Enable'}
                                 title={u.enabled ? 'Disable' : 'Enable'}
                               >

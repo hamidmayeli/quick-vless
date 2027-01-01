@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { SUPER_ADMIN, apiLogin, createAdmin, deleteAdmin, expiringToken, signInThroughForm, uniqueName } from './helpers'
+import { SUPER_ADMIN, apiLogin, authHeader, createAdmin, createUser, deleteAdmin, deleteUser, expiringToken, openAs, signInThroughForm, uniqueName } from './helpers'
 
 const REFRESH = '**/api/v1/auth/refresh'
 
@@ -182,5 +182,65 @@ test.describe('Session renewal', () => {
     await answer()
     await expect(page.getByRole('group', { name: 'Memory' })).toBeVisible()
     expect(await storedToken(page)).toBe(renewed)
+  })
+})
+
+test.describe('Actions that fail because the session could not be renewed', () => {
+  /** The next renewal fails once, so the action isn't sent but the reload after it works. */
+  async function failNextRenewal(page: Page) {
+    await page.route(REFRESH, (route) => route.fulfill({ status: 503 }), { times: 1 })
+    const token = expiringToken((await storedToken(page))!)
+    await page.evaluate((at) => localStorage.setItem('access_token', at), token)
+  }
+
+  test('deleting, disabling or enabling a user says that it failed', async ({ page, request }) => {
+    const superToken = await apiLogin(request, SUPER_ADMIN)
+    const name = uniqueName('stays')
+    const { id } = await createUser(request, superToken, name)
+    try {
+      await openAs(page, SUPER_ADMIN, '/users')
+      const row = page.getByRole('row', { name: new RegExp(name) })
+
+      await row.getByRole('button', { name: 'Delete' }).click()
+      await failNextRenewal(page)
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
+      await expect(page.getByRole('alert')).toContainText(`Could not delete ${name}. Try again.`)
+      await expect(row).toBeVisible()
+      await page.getByRole('button', { name: 'Dismiss notification' }).click()
+      await expect(page.getByRole('alert')).toHaveCount(0)
+
+      await failNextRenewal(page)
+      await row.getByRole('button', { name: 'Enable' }).click()
+      await expect(page.getByRole('alert')).toContainText(`Could not enable ${name}. Try again.`)
+
+      // The message goes away once it works.
+      await row.getByRole('button', { name: 'Enable' }).click()
+      await expect(row.getByRole('button', { name: 'Disable' })).toBeVisible()
+      await expect(page.getByRole('alert')).toHaveCount(0)
+
+      await failNextRenewal(page)
+      await row.getByRole('button', { name: 'Disable' }).click()
+      await expect(page.getByRole('alert')).toContainText(`Could not disable ${name}. Try again.`)
+    } finally {
+      await deleteUser(request, superToken, id)
+    }
+  })
+
+  test('deleting an admin says that it failed', async ({ page, request }) => {
+    const superToken = await apiLogin(request, SUPER_ADMIN)
+    const username = uniqueName('stays')
+    await createAdmin(request, superToken, username)
+    try {
+      await openAs(page, SUPER_ADMIN, '/admins')
+      await page.getByRole('row', { name: new RegExp(username) }).getByRole('button', { name: /delete/i }).click()
+      await failNextRenewal(page)
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
+
+      await expect(page.getByRole('alert')).toContainText(`Could not delete ${username}. Try again.`)
+      const admins = await (await request.get('/api/v1/admins', { headers: authHeader(superToken) })).json()
+      expect(admins.map((admin: { username: string }) => admin.username)).toContain(username)
+    } finally {
+      await deleteAdmin(request, superToken, username)
+    }
   })
 })
