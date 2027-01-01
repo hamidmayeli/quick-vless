@@ -1,6 +1,8 @@
 import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
+import { ConfirmProvider } from '@/components/ConfirmProvider'
+import { ImportResultDialog } from '@/components/ImportResultDialog'
 import { Layout } from '@/components/Layout'
 import { ProtectedRoute } from '@/components/ProtectedRoute'
 import { PwaUpdatePrompt } from '@/components/PwaUpdatePrompt'
@@ -99,7 +101,8 @@ export function App() {
   const { isAuthenticated, session, isSuperAdmin, login, logout } = useAuth()
 
   return (
-    <>
+    <ConfirmProvider>
+      <ImportResultDialog />
       <BrowserRouter>
         <PwaUpdatePrompt />
         <RouteErrorBoundary>
@@ -128,6 +131,6 @@ export function App() {
           </Suspense>
         </RouteErrorBoundary>
       </BrowserRouter>
-    </>
+    </ConfirmProvider>
   )
 }

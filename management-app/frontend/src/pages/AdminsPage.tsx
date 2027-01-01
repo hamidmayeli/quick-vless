@@ -23,7 +23,7 @@ function initials(name: string) {
 
 export function AdminsPage() {
   const { admins, loading, error, create, remove } = useAdmins()
-  const { confirm, confirmDialog } = useConfirm()
+  const confirm = useConfirm()
   const [creating, setCreating] = useState(false)
   const [username, setUsername] = useState('')
   const [saving, setSaving] = useState(false)
@@ -84,7 +84,6 @@ export function AdminsPage() {
 
   return (
     <div className={ui.page}>
-      {confirmDialog}
       {creating && (
         <div className={ui.overlay} onClick={() => setCreating(false)} role="presentation">
           <form

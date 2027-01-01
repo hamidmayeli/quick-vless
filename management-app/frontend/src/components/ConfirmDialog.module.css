@@ -10,6 +10,14 @@
   backdrop-filter: blur(6px);
 }
 
+/* The header doesn't scroll, so a very long name would push the buttons off a short screen. */
+.title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
 .message {
   margin: 0;
   color: var(--text-soft);

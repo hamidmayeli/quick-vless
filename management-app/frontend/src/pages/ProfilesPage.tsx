@@ -21,7 +21,7 @@ function describeError(e: unknown): string {
 
 export function ProfilesPage() {
   const { state, loading, error, activate, reapply } = useXrayProfiles()
-  const { confirm, confirmDialog } = useConfirm()
+  const confirm = useConfirm()
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -57,7 +57,6 @@ export function ProfilesPage() {
 
   return (
     <div className={ui.page}>
-      {confirmDialog}
       <div className={ui.pageHeader}>
         <div>
           <h2 className={ui.pageTitle}>Profiles</h2>

@@ -86,7 +86,7 @@ interface UsersPageProps {
 
 export function UsersPage({ showOwner }: UsersPageProps) {
   const { users, loading, error, create, update, remove, toggle } = useUsers()
-  const { confirm, confirmDialog } = useConfirm()
+  const confirm = useConfirm()
   const { summaries, loaded: usageLoaded } = useUsage(users)
   const [editing, setEditing] = useState<User | null>(null)
   const [creating, setCreating] = useState(false)
@@ -225,7 +225,6 @@ export function UsersPage({ showOwner }: UsersPageProps) {
 
   return (
     <div className={ui.page}>
-      {confirmDialog}
       {formOpen && (
         <div className={ui.overlay} onClick={closeForm} role="presentation">
           <form
