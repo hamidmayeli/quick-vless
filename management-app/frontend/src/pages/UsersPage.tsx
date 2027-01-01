@@ -110,7 +110,7 @@ interface UsersPageProps {
 }
 
 export function UsersPage({ showOwner }: UsersPageProps) {
-  const { users, loaded, error, create, update, remove, toggle, retry, clearError } = useUsers()
+  const { users, loaded, error, create, update, remove, toggle, retry, retrying, clearError } = useUsers()
   const { run, error: actionError, clearError: clearActionError } = useAction(users)
   const confirm = useConfirm()
   const { summaries, loaded: usageLoaded } = useUsage(users)
@@ -265,7 +265,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   return (
     <div className={ui.page}>
       {actionError && <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />}
-      {error && <OutdatedListNotification error={error} onRetry={retry} onDismiss={clearError} />}
+      {error && <OutdatedListNotification error={error} retrying={retrying} onRetry={retry} onDismiss={clearError} />}
       {formOpen && (
         <div className={ui.overlay} onClick={closeForm} role="presentation">
           <form

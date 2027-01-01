@@ -8,6 +8,7 @@ export function useList<T>(fetchList: () => Promise<T[]>, fallbackError: string)
   // Stays true after the first success: from then on there is a list to show, even if a reload fails.
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retrying, setRetrying] = useState(false)
   const lastRequest = useRef(0)
   const lastAnswer = useRef(0)
 
@@ -44,11 +45,13 @@ export function useList<T>(fetchList: () => Promise<T[]>, fallbackError: string)
     await load()
   }, [load])
 
-  const retry = useCallback(() => {
-    setError(null)
-    void load()
+  /** The error stays until there is an answer. */
+  const retry = useCallback(async () => {
+    setRetrying(true)
+    await load()
+    setRetrying(false)
   }, [load])
   const clearError = useCallback(() => setError(null), [])
 
-  return { items, loading, loaded, error, load, change, retry, clearError }
+  return { items, loading, loaded, error, load, change, retry, retrying, clearError }
 }

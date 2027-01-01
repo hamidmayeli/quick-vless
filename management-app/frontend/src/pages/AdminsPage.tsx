@@ -25,7 +25,7 @@ function initials(name: string) {
 }
 
 export function AdminsPage() {
-  const { admins, loaded, error, create, remove, retry, clearError } = useAdmins()
+  const { admins, loaded, error, create, remove, retry, retrying, clearError } = useAdmins()
   const { run, error: actionError, clearError: clearActionError } = useAction(admins)
   const confirm = useConfirm()
   const [creating, setCreating] = useState(false)
@@ -94,7 +94,7 @@ export function AdminsPage() {
   return (
     <div className={ui.page}>
       {actionError && <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />}
-      {error && <OutdatedListNotification error={error} onRetry={retry} onDismiss={clearError} />}
+      {error && <OutdatedListNotification error={error} retrying={retrying} onRetry={retry} onDismiss={clearError} />}
       {creating && (
         <div className={ui.overlay} onClick={() => setCreating(false)} role="presentation">
           <form

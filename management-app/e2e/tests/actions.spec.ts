@@ -214,4 +214,24 @@ test.describe('Messages about failed actions', () => {
     release()
     await expect(row(page)).toBeVisible()
   })
+
+  test('Retry keeps the message and keyboard focus until there is an answer', async ({ page }) => {
+    await page.route(LIST, (route) => route.abort('connectionfailed'), { times: 1 })
+    await comeBack(page)
+    await expect(outdated(page)).toBeVisible()
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    await page.route(LIST, async (route) => {
+      await held
+      await route.abort('connectionfailed')
+    }, { times: 1 })
+
+    const retry = outdated(page).getByRole('button', { name: 'Retry' })
+    await retry.click()
+    await expect(outdated(page).getByRole('button', { name: 'Retrying…' })).toBeFocused()
+    release()
+    await expect(retry).toBeFocused()
+    await retry.click()
+    await expect(outdated(page)).toHaveCount(0)
+  })
 })
