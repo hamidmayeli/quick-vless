@@ -64,6 +64,12 @@ const REFRESH_TIMEOUT_MS = 10_000
 class SessionEndedError extends Error {}
 
 let refreshPromise: Promise<void> | null = null
+let refreshController: AbortController | null = null
+
+/** For signing out. Otherwise a late answer could replace the refresh cookie of whoever signs in next. */
+export function cancelSessionRenewal() {
+  refreshController?.abort()
+}
 
 /** Any error but SessionEndedError is temporary: the session may still be fine, so the next request tries again. */
 async function refreshAccessToken(): Promise<void> {
@@ -71,6 +77,8 @@ async function refreshAccessToken(): Promise<void> {
   const username = accessToken ? sessionFromAccessToken(accessToken)?.username : null
   if (!username) throw new SessionEndedError('Unauthorized')
 
+  const controller = refreshController = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), REFRESH_TIMEOUT_MS)
   let res: Response
   let tokens: AuthTokens | null
   try {
@@ -79,12 +87,14 @@ async function refreshAccessToken(): Promise<void> {
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username }),
-      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+      signal: controller.signal,
     })
     tokens = res.ok ? await res.json() as AuthTokens : null
   } catch (e) {
     const timedOut = e instanceof DOMException && e.name === 'TimeoutError'
     throw new Error(`Could not renew your session: the server ${timedOut ? 'did not answer in time' : 'could not be reached'}.`, { cause: e })
+  } finally {
+    window.clearTimeout(timeout)
   }
 
   const current = localStorage.getItem('access_token')

@@ -141,10 +141,9 @@ test.describe('Session renewal', () => {
     }
   }
 
-  test('logging out while the session is being renewed sticks', async ({ page }) => {
+  test('logging out in another tab while the session is being renewed sticks', async ({ page }) => {
     const answer = await openWithPendingRenewal(page, (route) => route.continue())
-    await page.getByRole('button', { name: /logout/i }).click()
-    await expect(page).toHaveURL('/login')
+    await page.evaluate(() => localStorage.removeItem('access_token'))
 
     await answer()
     expect(await storedToken(page)).toBeNull()
@@ -152,22 +151,33 @@ test.describe('Session renewal', () => {
     await expect(page).toHaveURL('/login')
   })
 
+  test('logging out gives up on a pending renewal, so that its cookie is not stored later', async ({ page }) => {
+    await openWithPendingRenewal(page, (route) => route.continue().catch(() => {}))
+    const cancelled = page.waitForEvent('requestfailed', {
+      predicate: (request) => request.url().endsWith('/auth/refresh'),
+      // Well before the renewal gives up by itself.
+      timeout: 3_000,
+    })
+    await page.getByRole('button', { name: /logout/i }).click()
+    await cancelled
+    await expect(page).toHaveURL('/login')
+  })
+
   for (const status of [200, 401]) {
-    test(`a late answer (${status}) to a renewal leaves a new sign-in alone`, async ({ page, request }) => {
+    test(`a late answer (${status}) to a renewal leaves a new sign-in in another tab alone`, async ({ page, request }) => {
       const superToken = await apiLogin(request, SUPER_ADMIN)
       const credentials = { username: uniqueName('late-answer'), password: 'admin-pass-123' }
       await createAdmin(request, superToken, credentials.username)
       try {
         const answer = await openWithPendingRenewal(page, (route) =>
           route.fulfill({ status, json: status === 200 ? { access_token: superToken } : {} }))
-        await page.getByRole('button', { name: /logout/i }).click()
-        await signInThroughForm(page, credentials)
-        await expect(page).toHaveURL('/users')
-        const token = await storedToken(page)
+        // What the other tab does.
+        const token = await apiLogin(request, credentials)
+        await page.evaluate((value) => localStorage.setItem('access_token', value), token)
 
         await answer()
         expect(await storedToken(page)).toBe(token)
-        await expect(page).toHaveURL('/users')
+        await expect(page).not.toHaveURL('/login')
       } finally {
         await deleteAdmin(request, superToken, credentials.username)
       }
