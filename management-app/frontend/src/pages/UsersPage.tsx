@@ -87,7 +87,7 @@ interface UsersPageProps {
 }
 
 export function UsersPage({ showOwner }: UsersPageProps) {
-  const { users, loading, error, create, update, remove, toggle } = useUsers()
+  const { users, loaded, error, create, update, remove, toggle } = useUsers()
   const { run, error: actionError, clearError: clearActionError } = useAction(users)
   const confirm = useConfirm()
   const { summaries, loaded: usageLoaded } = useUsage(users)
@@ -224,21 +224,11 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     await run(`delete ${user.name}`, () => remove(user.id), (list) => !list.some((u) => u.id === user.id))
   }
 
-  // Not over a form or dialog, where it would hide part of it on a phone.
-  const failedAction = actionError && !formOpen && !sharing && (
-    <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />
+  const loadError = error && (
+    <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
   )
-
-  // Keep the list on screen while a mutation reloads it; only block on the first load.
-  if (loading && users.length === 0) return <p className={ui.state} role="status"><span className={ui.spinner} />Loading users…</p>
-  if (error) {
-    return (
-      <>
-        {failedAction}
-        <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
-      </>
-    )
-  }
+  // Once there is a list, it stays on screen, also while it loads again or when that fails.
+  if (!loaded) return loadError || <p className={ui.state} role="status"><span className={ui.spinner} />Loading users…</p>
 
   const statusOptions: { value: StatusFilter; label: string; count: number }[] = [
     { value: 'all', label: 'All', count: counts.total },
@@ -248,7 +238,8 @@ export function UsersPage({ showOwner }: UsersPageProps) {
 
   return (
     <div className={ui.page}>
-      {failedAction}
+      {actionError && <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />}
+      {loadError}
       {formOpen && (
         <div className={ui.overlay} onClick={closeForm} role="presentation">
           <form

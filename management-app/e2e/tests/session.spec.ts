@@ -261,7 +261,7 @@ test.describe('Actions that fail because the session could not be renewed', () =
     }
   })
 
-  test('on a phone, the message does not cover the edit form', async ({ page, request }) => {
+  test('on a phone, the message does not cover forms, the menu or dialogs', async ({ page, request }) => {
     await page.setViewportSize({ width: 390, height: 740 })
     const superToken = await apiLogin(request, SUPER_ADMIN)
     const name = uniqueName('phone')
@@ -294,10 +294,16 @@ test.describe('Actions that fail because the session could not be renewed', () =
       const answer = page.waitForResponse((r) => r.request().method() === 'PUT')
       release()
       await answer
-      await page.waitForTimeout(300)
-      await expect(message).toHaveCount(0)
+      await expect(message).toHaveCount(1)
+      // Fails when something covers them.
+      await form.getByLabel('Enabled').click({ trial: true, timeout: 3_000 })
+      await form.getByRole('button', { name: /^save$/i }).click({ trial: true, timeout: 3_000 })
       await page.getByRole('button', { name: 'Close user form' }).click()
       await expect(message).toBeVisible()
+
+      await page.getByRole('button', { name: 'Open menu' }).click()
+      await page.getByRole('button', { name: 'Settings' }).click()
+      await page.getByLabel(/domain override/i).click({ trial: true, timeout: 3_000 })
     } finally {
       await deleteUser(request, superToken, id)
     }

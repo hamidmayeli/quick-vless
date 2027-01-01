@@ -24,7 +24,7 @@ function initials(name: string) {
 }
 
 export function AdminsPage() {
-  const { admins, loading, error, create, remove } = useAdmins()
+  const { admins, loaded, error, create, remove } = useAdmins()
   const { run, error: actionError, clearError: clearActionError } = useAction(admins)
   const confirm = useConfirm()
   const [creating, setCreating] = useState(false)
@@ -80,27 +80,19 @@ export function AdminsPage() {
     await run(`delete ${admin.username}`, () => remove(admin.username), (list) => !list.some((a) => a.username === admin.username))
   }
 
-  // Not over the form, where it would hide part of it on a phone.
-  const failedAction = actionError && !creating && (
-    <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />
+  const loadError = error && (
+    <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
   )
-
-  if (loading && admins.length === 0) return <p className={ui.state} role="status"><span className={ui.spinner} />Loading admins…</p>
-  if (error) {
-    return (
-      <>
-        {failedAction}
-        <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
-      </>
-    )
-  }
+  // Once there is a list, it stays on screen, also while it loads again or when that fails.
+  if (!loaded) return loadError || <p className={ui.state} role="status"><span className={ui.spinner} />Loading admins…</p>
 
   const hasOtherAdmins = admins.some((a) => a.role !== 'super_admin')
   const pending = admins.filter((a) => a.status !== 'active').length
 
   return (
     <div className={ui.page}>
-      {failedAction}
+      {actionError && <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />}
+      {loadError}
       {creating && (
         <div className={ui.overlay} onClick={() => setCreating(false)} role="presentation">
           <form
