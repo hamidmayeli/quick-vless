@@ -86,6 +86,13 @@ async function refreshAccessToken(): Promise<void> {
     const timedOut = e instanceof DOMException && e.name === 'TimeoutError'
     throw new Error(`Could not renew your session: the server ${timedOut ? 'did not answer in time' : 'could not be reached'}.`, { cause: e })
   }
+
+  const current = localStorage.getItem('access_token')
+  if (current !== accessToken) {
+    // Signed out, signed in again, or renewed in another tab while waiting: this answer no longer matters.
+    if (current && sessionFromAccessToken(current)?.username === username) return
+    throw new Error('You signed out before this could finish.')
+  }
   if (res.status === 401) throw new SessionEndedError('Unauthorized')
   if (!tokens) throw new Error(`Could not renew your session: the server had a problem (${res.status}).`)
   localStorage.setItem('access_token', tokens.access_token)

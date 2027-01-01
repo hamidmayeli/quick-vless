@@ -1,5 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
-import { SUPER_ADMIN, apiLogin, expiringToken } from './helpers'
+import { test, expect, type Page, type Route } from '@playwright/test'
+import { SUPER_ADMIN, apiLogin, createAdmin, deleteAdmin, expiringToken, signInThroughForm, uniqueName } from './helpers'
 
 const REFRESH = '**/api/v1/auth/refresh'
 
@@ -118,5 +118,69 @@ test.describe('Session renewal', () => {
     await expect.poll(() => [...requests]).toEqual(expect.arrayContaining(['/api/v1/users', '/api/v1/usage']))
     await expect(page.getByRole('heading', { name: 'Usage Report' })).toBeVisible()
     expect(renewals).toBe(1)
+  })
+
+  /** Opens the System page with a renewal that stays pending until the returned function is called. */
+  async function openWithPendingRenewal(page: Page, respond: (route: Route) => Promise<void>) {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let started = false
+    await page.route(REFRESH, async (route) => {
+      started = true
+      await held
+      await respond(route)
+    })
+    await openWithExpiringToken(page, '/system')
+    await expect.poll(() => started).toBe(true)
+    return async () => {
+      const response = page.waitForResponse(REFRESH)
+      release()
+      await response
+      // Gives the app time to act on the answer.
+      await page.waitForTimeout(300)
+    }
+  }
+
+  test('logging out while the session is being renewed sticks', async ({ page }) => {
+    const answer = await openWithPendingRenewal(page, (route) => route.continue())
+    await page.getByRole('button', { name: /logout/i }).click()
+    await expect(page).toHaveURL('/login')
+
+    await answer()
+    expect(await storedToken(page)).toBeNull()
+    await page.goto('/users')
+    await expect(page).toHaveURL('/login')
+  })
+
+  for (const status of [200, 401]) {
+    test(`a late answer (${status}) to a renewal leaves a new sign-in alone`, async ({ page, request }) => {
+      const superToken = await apiLogin(request, SUPER_ADMIN)
+      const credentials = { username: uniqueName('late-answer'), password: 'admin-pass-123' }
+      await createAdmin(request, superToken, credentials.username)
+      try {
+        const answer = await openWithPendingRenewal(page, (route) =>
+          route.fulfill({ status, json: status === 200 ? { access_token: superToken } : {} }))
+        await page.getByRole('button', { name: /logout/i }).click()
+        await signInThroughForm(page, credentials)
+        await expect(page).toHaveURL('/users')
+        const token = await storedToken(page)
+
+        await answer()
+        expect(await storedToken(page)).toBe(token)
+        await expect(page).toHaveURL('/users')
+      } finally {
+        await deleteAdmin(request, superToken, credentials.username)
+      }
+    })
+  }
+
+  test('a rejected renewal does not matter when another tab has renewed the session', async ({ page, request }) => {
+    const answer = await openWithPendingRenewal(page, (route) => route.fulfill({ status: 401 }))
+    const renewed = await apiLogin(request, SUPER_ADMIN)
+    await page.evaluate((token) => localStorage.setItem('access_token', token), renewed)
+
+    await answer()
+    await expect(page.getByRole('group', { name: 'Memory' })).toBeVisible()
+    expect(await storedToken(page)).toBe(renewed)
   })
 })
