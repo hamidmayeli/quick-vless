@@ -92,15 +92,20 @@ function formFor(user: User): UserForm {
   }
 }
 
-/** Only what was changed in the form: the rest may have changed on the server since the list was loaded. */
-function changesTo(user: User, form: UserForm): Partial<User> {
+/**
+ * Only what was changed in the form: the rest may have changed on the server since the list was loaded. And what is in
+ * `alsoSend`, even if it was changed back.
+ */
+function changesTo(user: User, form: UserForm, alsoSend: ReadonlySet<string>): Partial<User> {
   const before = formFor(user)
+  const send = (field: keyof UserForm) => form[field] !== before[field] || alsoSend.has(field)
   const changes: Partial<User> = {}
-  if (form.name !== before.name) changes.name = form.name
-  if (form.quota !== before.quota) changes.quota = parseQuota(form.quota)
-  if (form.expiry !== before.expiry) changes.expiry = form.expiry
-  if (form.single_connection !== before.single_connection) changes.single_connection = form.single_connection
-  if (form.enabled !== before.enabled) changes.enabled = form.enabled
+  if (send('name')) changes.name = form.name
+  // The form shows a rounded quota.
+  if (send('quota')) changes.quota = form.quota === before.quota ? user.quota : parseQuota(form.quota)
+  if (send('expiry')) changes.expiry = form.expiry
+  if (send('single_connection')) changes.single_connection = form.single_connection
+  if (send('enabled')) changes.enabled = form.enabled
   return changes
 }
 
@@ -117,6 +122,8 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   const [editing, setEditing] = useState<User | null>(null)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<UserForm>(EMPTY_FORM)
+  // Sent in a save that failed, so the server may have them anyway.
+  const maybeSaved = useRef(new Set<string>())
   const [saving, setSaving] = useState(false)
   const [sharingId, setSharingId] = useState<string | null>(null)
   const shareButtonRef = useRef<HTMLButtonElement>(null)
@@ -193,6 +200,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
 
   function openEdit(user: User) {
     clearActionError()
+    maybeSaved.current = new Set()
     setEditing(user)
     setForm(formFor(user))
     setFormError(null)
@@ -218,13 +226,16 @@ export function UsersPage({ showOwner }: UsersPageProps) {
       setFormError('Enter a quota such as 10GB, 500MB, or 1TB.')
       return
     }
+    const sent = maybeSaved.current
+    const changes = editing ? changesTo(editing, form, sent) : {}
     setSaving(true)
     try {
       if (creating) await create({ ...form, quota })
-      else if (editing) await update(editing.id, changesTo(editing, form))
+      else if (editing) await update(editing.id, changes)
       closeForm()
     } catch (e) {
       const refused = e instanceof ApiError && e.status < 500
+      if (!refused) Object.keys(changes).forEach((field) => sent.add(field))
       setFormError(creating && !refused
         ? 'Could not save the user. The user may have been added anyway. Close this form and check the list before you try again.'
         : 'Could not save the user. Try again.')

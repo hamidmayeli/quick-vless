@@ -215,6 +215,31 @@ test.describe('Messages about failed actions', () => {
     await expect(row(page)).toBeVisible()
   })
 
+  for (const failure of ['server error', 'lost answer']) {
+    test(`changes put back after a failed save (${failure}) are sent`, async ({ page, request }) => {
+      await setEnabled(request, true)
+      await comeBack(page)
+      await expect(button(page, 'Disable')).toBeVisible()
+      await button(page, 'Edit').click()
+      const form = page.getByRole('dialog')
+      // Saved, but the browser is told otherwise.
+      await page.route(ONE, async (route) => {
+        await route.fetch()
+        await (failure === 'server error' ? route.fulfill({ status: 500 }) : route.abort('connectionreset'))
+      }, { times: 1 })
+      await form.getByRole('button', { name: '50 GB' }).click()
+      await form.getByLabel('Enabled').click()
+      await save(page)
+      await expect(form).toContainText('Could not save the user. Try again.')
+
+      await form.getByRole('button', { name: 'Unlimited' }).click()
+      await form.getByLabel('Enabled').click()
+      await save(page)
+      await expect(form).toHaveCount(0)
+      expect(await stored(request)).toMatchObject([{ quota: null, enabled: true }])
+    })
+  }
+
   test('Retry keeps the message and keyboard focus until there is an answer', async ({ page }) => {
     await page.route(LIST, (route) => route.abort('connectionfailed'), { times: 1 })
     await comeBack(page)
