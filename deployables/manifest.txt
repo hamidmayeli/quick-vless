@@ -7,6 +7,7 @@ Dockerfile.caddy
 update.sh
 renew-vpn-certificate.sh
 xray-run.sh
+secure-ssh.sh
 xray/vless-reality/config.json
 xray/vless-reality/client-config.template
 xray/vless-cf-ws/config.json

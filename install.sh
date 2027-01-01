@@ -437,6 +437,8 @@ step_download_files() {
   rm -f "$manifest"
 
   chmod +x "$DEPLOY_DIR/update.sh" "$DEPLOY_DIR/xray-run.sh" "$DEPLOY_DIR/renew-vpn-certificate.sh"
+  # Branches from before this script was added don't have it.
+  [[ ! -f "$DEPLOY_DIR/secure-ssh.sh" ]] || chmod +x "$DEPLOY_DIR/secure-ssh.sh"
   info "All deployment files downloaded."
 }
 
@@ -979,7 +981,7 @@ step_install_vpn_certificate() {
     info "Starting Caddy for the HTTP-01 challenge on $PARAM_VPN_DOMAIN ..."
     (cd "$DEPLOY_DIR" && docker compose up -d --no-deps caddy) \
       || die "Could not start Caddy for the certificate challenge."
-    (cd "$DEPLOY_DIR" && docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile) \
+    (cd "$DEPLOY_DIR" && docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null) \
       || die "Could not reload Caddy with the ACME webroot route. Run install.sh --upgrade and try again."
 
     certbot certonly --non-interactive --agree-tos --register-unsafely-without-email \
@@ -1214,55 +1216,64 @@ step_verify_cloudflare() {
 # ============================================================
 # Main
 # ============================================================
-mkdir -p "$DEPLOY_DIR"
+# In a function, so Bash reads all of it before running any. With 'curl ... | bash' the script itself
+# is stdin, and a command that reads stdin would otherwise swallow the steps that are left.
+main() {
+  mkdir -p "$DEPLOY_DIR"
 
-log "============================================================"
-log "  easy-xray deployment"
-log "  Domain : $PARAM_DOMAIN"
-log "============================================================"
+  log "============================================================"
+  log "  easy-xray deployment"
+  log "  Domain : $PARAM_DOMAIN"
+  log "============================================================"
 
-# --upgrade re-runs the steps that bring an existing install up to date.
-UPGRADE_MODE=""
-[[ "$PARAM_UPGRADE" == true ]] && UPGRADE_MODE="always"
+  # --upgrade re-runs the steps that bring an existing install up to date.
+  UPGRADE_MODE=""
+  [[ "$PARAM_UPGRADE" == true ]] && UPGRADE_MODE="always"
 
-XRAY_CERT_CHANGED=false
-XRAY_WAS_RUNNING=false
+  XRAY_CERT_CHANGED=false
+  XRAY_WAS_RUNNING=false
 
-run_step "download_files"          step_download_files          "$UPGRADE_MODE"
-run_step "migrate_legacy_layout"   step_migrate_legacy_layout   always
-run_step "install_prerequisites"   step_install_prerequisites
-run_step "install_vpn_prerequisites" step_install_vpn_prerequisites always
-run_step "check_prerequisites"     step_check_prerequisites     always
-run_step "generate_secrets"        step_generate_secrets        always
-run_step "write_env_file"          step_write_env_file          always
-run_step "setup_cron_jobs"         step_setup_cron_jobs         always
-run_step "install_cf_certificate"  step_install_cf_certificate  always
-run_step "write_xray_profiles"     step_write_xray_profiles     always
-run_step "pull_images"             step_pull_images             "$UPGRADE_MODE"
-if command -v docker &>/dev/null \
-    && [[ -n "$(cd "$DEPLOY_DIR" && docker compose ps -q --status running xray 2>/dev/null || true)" ]]; then
-  XRAY_WAS_RUNNING=true
-fi
-run_step "install_vpn_certificate" step_install_vpn_certificate always
-run_step "start_services"          step_start_services          "$UPGRADE_MODE"
-run_step "reload_xray"             step_reload_xray             always
-run_step "verify_health"           step_verify_health
-run_step "verify_cloudflare"       step_verify_cloudflare       always
+  run_step "download_files"          step_download_files          "$UPGRADE_MODE"
+  run_step "migrate_legacy_layout"   step_migrate_legacy_layout   always
+  run_step "install_prerequisites"   step_install_prerequisites
+  run_step "install_vpn_prerequisites" step_install_vpn_prerequisites always
+  run_step "check_prerequisites"     step_check_prerequisites     always
+  run_step "generate_secrets"        step_generate_secrets        always
+  run_step "write_env_file"          step_write_env_file          always
+  run_step "setup_cron_jobs"         step_setup_cron_jobs         always
+  run_step "install_cf_certificate"  step_install_cf_certificate  always
+  run_step "write_xray_profiles"     step_write_xray_profiles     always
+  run_step "pull_images"             step_pull_images             "$UPGRADE_MODE"
+  if command -v docker &>/dev/null \
+      && [[ -n "$(cd "$DEPLOY_DIR" && docker compose ps -q --status running xray 2>/dev/null || true)" ]]; then
+    XRAY_WAS_RUNNING=true
+  fi
+  run_step "install_vpn_certificate" step_install_vpn_certificate always
+  run_step "start_services"          step_start_services          "$UPGRADE_MODE"
+  run_step "reload_xray"             step_reload_xray             always
+  run_step "verify_health"           step_verify_health
+  run_step "verify_cloudflare"       step_verify_cloudflare       always
 
-echo ""
-echo "============================================================"
-echo "  easy-xray is running!"
-echo "  Management UI: https://${PARAM_DOMAIN}"
-echo "  First login: enter any username and password to create the super admin account"
-echo "  Active profile on first start: ${PARAM_PROFILE} (switch it on the Profiles page)"
-if [[ -n "$PARAM_CF_DOMAIN" ]]; then
-  echo "  Cloudflare profiles on ${PARAM_CF_DOMAIN}: $(cf_profile_dirs | xargs -r -n1 basename | tr '\n' ' ')"
-fi
-if [[ -n "$PARAM_VPN_DOMAIN" ]]; then
-  echo "  Direct TLS profiles on ${PARAM_VPN_DOMAIN}: vless-ws-tls vless-xhttp-tls"
-fi
-if [[ "$PARAM_BRANCH" != "main" || "$PARAM_IMAGE_TAG" != "latest" ]]; then
-  echo "  Installed from branch ${PARAM_BRANCH} with app image tag ${PARAM_IMAGE_TAG}"
-fi
-echo "  Documentation: https://github.com/hamidmayeli/quick-vless/blob/${PARAM_BRANCH}/docs/hosting.md"
-echo "============================================================"
+  echo ""
+  echo "============================================================"
+  echo "  easy-xray is running!"
+  echo "  Management UI: https://${PARAM_DOMAIN}"
+  echo "  First login: enter any username and password to create the super admin account"
+  echo "  Active profile on first start: ${PARAM_PROFILE} (switch it on the Profiles page)"
+  if [[ -n "$PARAM_CF_DOMAIN" ]]; then
+    echo "  Cloudflare profiles on ${PARAM_CF_DOMAIN}: $(cf_profile_dirs | xargs -r -n1 basename | tr '\n' ' ')"
+  fi
+  if [[ -n "$PARAM_VPN_DOMAIN" ]]; then
+    echo "  Direct TLS profiles on ${PARAM_VPN_DOMAIN}: vless-ws-tls vless-xhttp-tls"
+  fi
+  if [[ "$PARAM_BRANCH" != "main" || "$PARAM_IMAGE_TAG" != "latest" ]]; then
+    echo "  Installed from branch ${PARAM_BRANCH} with app image tag ${PARAM_IMAGE_TAG}"
+  fi
+  if [[ -f "$DEPLOY_DIR/secure-ssh.sh" ]]; then
+    echo "  Optional, SSH keys only (no passwords): sudo bash ${DEPLOY_DIR}/secure-ssh.sh --help"
+  fi
+  echo "  Documentation: https://github.com/hamidmayeli/quick-vless/blob/${PARAM_BRANCH}/docs/hosting.md"
+  echo "============================================================"
+}
+
+main
