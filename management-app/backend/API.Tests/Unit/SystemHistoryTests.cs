@@ -46,7 +46,7 @@ public sealed class SystemHistoryTests : IDisposable
         var history = Create(days: 2);
         for (var day = 4; day >= 0; day--) history.Add(Sample(Midnight - day * Day));
         File.WriteAllText(Path.Combine(_dir, "notes.csv"), "mine");
-        history.Add(Sample(Midnight + Day));
+        RunUntil(history, Midnight, Midnight + Day);
 
         // Two days of history touch three calendar days.
         Assert.Equal(["20260909.csv", "20260910.csv", "20260911.csv", "notes.csv"], Files());
@@ -56,7 +56,7 @@ public sealed class SystemHistoryTests : IDisposable
     public void Memory_IsLimited()
     {
         var history = Create(days: 1);
-        for (var i = 0; i < 12_000; i++) history.Add(Sample(Midnight + i % 5_760 * 15));
+        for (var i = 0; i < 12_000; i++) history.Add(Sample(Midnight + i * 15));
         Assert.Equal(2 * 5_760, All(history).Count);
     }
 
@@ -88,9 +88,11 @@ public sealed class SystemHistoryTests : IDisposable
         var now = Midnight + Day - 15;
         history.Load(now);
         history.Add(Sample(Midnight + Day));
+        var kept = history.Between(Midnight + Day - days * Day, Midnight + Day).Count;
+        RunUntil(history, Midnight + Day, Midnight + Day + 2 * 3_600);
 
         // The new sample takes the place of the oldest one, which is past the period anyway.
-        Assert.Equal(days * 5_760 + 1, history.Between(Midnight + Day - days * Day, Midnight + Day).Count);
+        Assert.Equal(days * 5_760 + 1, kept);
         Assert.Equal(days + 1 + Math.Min(futureFiles, days + 1), Files().Length);
     }
 
@@ -161,6 +163,57 @@ public sealed class SystemHistoryTests : IDisposable
         Assert.Equal(2 * 5_760, All(history).Count);
     }
 
+    [Fact]
+    public void AClockThatBrieflyRunsAhead_DoesNotCostAnyFiles()
+    {
+        Directory.CreateDirectory(_dir);
+        for (var day = 2; day >= 0; day--) WriteFullDay(Midnight - day * Day);
+        var real = Files();
+        var history = Create(days: 2);
+        var now = Midnight + Day - 7_200;
+        history.Load(now);
+
+        for (var jump = 1; jump <= 5; jump++)
+        {
+            history.Add(Sample(now + jump * 30 * Day));
+            history.Add(Sample(now + jump * 15));
+        }
+        // Also when the app starts while the clock is ahead.
+        history = Create(days: 2);
+        history.Load(now + 300 * Day);
+        history.Add(Sample(now + 300 * Day + 15));
+        history.Add(Sample(now + 90));
+
+        Assert.Equal(real, Files().Intersect(real));
+        // Once the clock is right again, the extra files don't pile up.
+        RunUntil(history, now + 90, now + 90 + 3_600);
+        Assert.Equal(real, Files().Intersect(real));
+        Assert.Equal(3 + 3, Files().Length);
+    }
+
+    [Fact]
+    public void LeftoverFutureFiles_AreNotMistakenForHistoryAfterAShortJump()
+    {
+        Directory.CreateDirectory(_dir);
+        for (var day = 2; day >= 0; day--) WriteFullDay(Midnight - day * Day);
+        for (var day = 20; day <= 22; day++) WriteFullDay(Midnight + day * Day);
+        var history = Create(days: 2);
+        var now = Midnight + Day - 15;
+        history.Load(now);
+
+        // Past the leftover files, which now look like the newest days.
+        history.Add(Sample(now + 60 * Day));
+        history.Add(Sample(now + 15));
+
+        Assert.Equal(2 * 5_760 + 1, history.Between(Midnight - Day, now + 15).Count);
+    }
+
+    /// <summary>A clock that runs normally, with a sample every half hour.</summary>
+    private static void RunUntil(SystemHistory history, long from, long to)
+    {
+        for (var time = from + 1_800; time <= to; time += 1_800) history.Add(Sample(time));
+    }
+
     private void WriteFullDay(long from) => File.WriteAllLines(
         Path.Combine(_dir, DateTimeOffset.FromUnixTimeSeconds(from).ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".csv"),
         Enumerable.Range(0, 5_760).Select(i => SystemHistory.Format(Sample(from + i * 15))));
@@ -171,12 +224,14 @@ public sealed class SystemHistoryTests : IDisposable
         var history = Create(days: 1);
         history.Add(Sample(Midnight - 2 * Day));
         history.Add(Sample(Midnight - Day));
+        RunUntil(history, Midnight - Day, Midnight - 3_600);
+        var samples = All(history).Count;
         // A folder in the place of the next file makes the write fail.
         Directory.CreateDirectory(Path.Combine(_dir, "20260910.csv"));
 
         Assert.ThrowsAny<Exception>(() => history.Add(Sample(Midnight)));
         Assert.Equal(["20260909.csv"], Files());
-        Assert.Equal(3, All(history).Count);
+        Assert.Equal(samples + 1, All(history).Count);
     }
 
     [Fact]

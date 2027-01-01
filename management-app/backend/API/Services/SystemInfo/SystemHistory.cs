@@ -13,10 +13,16 @@ public sealed class SystemHistory(SystemInfoOptions options)
     /// <summary>Samples come every 15 seconds, so a step this large means that the clock was changed (or the host slept).</summary>
     private const long ClockJumpSeconds = 3_600;
 
+    /// <summary>Old files are only removed after the clock has run this long without a jump: see <see cref="Add"/>.</summary>
+    private const long SteadySeconds = 3_600;
+
     private readonly Lock _lock = new();
     private Queue<SystemSample> _samples = new();
     private SystemSample? _latest;
     private long _clock;
+    private long _steadySince;
+    private bool _reloadDue;
+    private bool _cleanupDue;
 
     public SystemSample? Latest
     {
@@ -26,12 +32,12 @@ public sealed class SystemHistory(SystemInfoOptions options)
     public void Load(long now)
     {
         // First, so that a failing reload isn't repeated with every sample.
-        _clock = now;
+        _reloadDue = false;
+        _clock = _steadySince = now;
+        _cleanupDue = true;
         Directory.CreateDirectory(options.HistoryDir);
-        DeleteOldFiles(DayFiles(), now);
 
-        // Starts with what is in memory: a reload must not lose samples that couldn't be written, or whose file
-        // was removed because of a wrong clock.
+        // Starts with what is in memory: a reload must not lose samples that couldn't be written.
         var samples = new List<SystemSample>(_samples.Count + MaxSamples);
         samples.AddRange(_samples);
         Exception? failure = null;
@@ -74,15 +80,25 @@ public sealed class SystemHistory(SystemInfoOptions options)
             _samples.Enqueue(sample);
             while (_samples.Count > MaxSamples) _samples.Dequeue();
         }
-        // If the clock was behind until now, Load took the newest days for future ones and dropped them first.
-        var clockJumped = sample.Time - _clock > ClockJumpSeconds;
-        if (!clockJumped) _clock = sample.Time;
+        if (Math.Abs(sample.Time - _clock) > ClockJumpSeconds)
+        {
+            // Which files are from the future depends on the clock, and so does what was kept in memory.
+            _reloadDue = true;
+            _steadySince = sample.Time;
+        }
+        _clock = sample.Time;
         Directory.CreateDirectory(options.HistoryDir);
         var file = Path.Combine(options.HistoryDir, $"{Day(sample.Time)}.csv");
-        // Before writing: on a full disk, this is what makes room again.
-        if (!File.Exists(file)) DeleteOldFiles([.. DayFiles(), file], sample.Time);
+        if (!File.Exists(file)) _cleanupDue = true;
+        // Not right after a start or a jump: to a clock that briefly runs ahead, the real history looks old.
+        if (_cleanupDue && sample.Time - _steadySince >= SteadySeconds)
+        {
+            _cleanupDue = false;
+            // Before writing: on a full disk, this is what makes room again.
+            DeleteOldFiles([.. DayFiles().Union([file])], sample.Time);
+        }
         File.AppendAllText(file, Format(sample) + "\n");
-        if (clockJumped) Load(sample.Time);
+        if (_reloadDue) Load(sample.Time);
     }
 
     public List<SystemSample> Between(long from, long to)
