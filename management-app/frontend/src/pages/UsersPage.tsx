@@ -5,10 +5,11 @@ import { useConfirm } from '@/hooks/useConfirm'
 import { useUsage } from '@/hooks/useUsage'
 import type { User } from '@/types'
 import { formatQuota, parseQuota } from '@/services/quota'
-import { settingsApi } from '@/services/api'
+import { ApiError, settingsApi } from '@/services/api'
 import { ShareAccessModal } from '@/components/ShareAccessModal'
 import { Icon } from '@/components/Icon'
 import { Notification } from '@/components/Notification'
+import { OutdatedListNotification } from '@/components/OutdatedListNotification'
 import { formatBytes } from '@/components/usageData'
 import ui from '@/styles/ui.module.css'
 import styles from './UsersPage.module.css'
@@ -81,13 +82,35 @@ function QuotaCell({ quota, usedBytes }: { quota: number | null; usedBytes: numb
   )
 }
 
+function formFor(user: User): UserForm {
+  return {
+    name: user.name,
+    quota: user.quota == null ? '' : formatQuota(user.quota),
+    expiry: user.expiry,
+    single_connection: user.single_connection,
+    enabled: user.enabled,
+  }
+}
+
+/** Only what was changed in the form: the rest may have changed on the server since the list was loaded. */
+function changesTo(user: User, form: UserForm): Partial<User> {
+  const before = formFor(user)
+  const changes: Partial<User> = {}
+  if (form.name !== before.name) changes.name = form.name
+  if (form.quota !== before.quota) changes.quota = parseQuota(form.quota)
+  if (form.expiry !== before.expiry) changes.expiry = form.expiry
+  if (form.single_connection !== before.single_connection) changes.single_connection = form.single_connection
+  if (form.enabled !== before.enabled) changes.enabled = form.enabled
+  return changes
+}
+
 interface UsersPageProps {
   // The super admin sees every admin's users, so show who created each one.
   showOwner: boolean
 }
 
 export function UsersPage({ showOwner }: UsersPageProps) {
-  const { users, loaded, error, create, update, remove, toggle } = useUsers()
+  const { users, loaded, error, create, update, remove, toggle, retry, clearError } = useUsers()
   const { run, error: actionError, clearError: clearActionError } = useAction(users)
   const confirm = useConfirm()
   const { summaries, loaded: usageLoaded } = useUsage(users)
@@ -171,7 +194,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   function openEdit(user: User) {
     clearActionError()
     setEditing(user)
-    setForm({ name: user.name, quota: user.quota == null ? '' : formatQuota(user.quota), expiry: user.expiry, single_connection: user.single_connection, enabled: user.enabled })
+    setForm(formFor(user))
     setFormError(null)
     setCreating(false)
   }
@@ -197,12 +220,14 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     }
     setSaving(true)
     try {
-      const data = { ...form, quota }
-      if (creating) await create(data)
-      else if (editing) await update(editing.id, data)
+      if (creating) await create({ ...form, quota })
+      else if (editing) await update(editing.id, changesTo(editing, form))
       closeForm()
-    } catch {
-      setFormError('Could not save the user. Try again.')
+    } catch (e) {
+      const refused = e instanceof ApiError && e.status < 500
+      setFormError(creating && !refused
+        ? 'Could not save the user. The user may have been added anyway. Close this form and check the list before you try again.'
+        : 'Could not save the user. Try again.')
     } finally {
       setSaving(false)
     }
@@ -224,11 +249,12 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     await run(`delete ${user.name}`, () => remove(user.id), (list) => !list.some((u) => u.id === user.id))
   }
 
-  const loadError = error && (
-    <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
-  )
   // Once there is a list, it stays on screen, also while it loads again or when that fails.
-  if (!loaded) return loadError || <p className={ui.state} role="status"><span className={ui.spinner} />Loading users…</p>
+  if (!loaded) {
+    return error
+      ? <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
+      : <p className={ui.state} role="status"><span className={ui.spinner} />Loading users…</p>
+  }
 
   const statusOptions: { value: StatusFilter; label: string; count: number }[] = [
     { value: 'all', label: 'All', count: counts.total },
@@ -239,7 +265,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   return (
     <div className={ui.page}>
       {actionError && <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />}
-      {loadError}
+      {error && <OutdatedListNotification error={error} onRetry={retry} onDismiss={clearError} />}
       {formOpen && (
         <div className={ui.overlay} onClick={closeForm} role="presentation">
           <form

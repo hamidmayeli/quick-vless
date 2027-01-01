@@ -115,7 +115,7 @@ test.describe('Messages about failed actions', () => {
       await route.abort('connectionfailed')
     })
     await button(page, 'Enable').click()
-    const dismiss = page.getByRole('button', { name: 'Dismiss notification' })
+    const dismiss = page.getByRole('alert').filter({ hasText: 'Could not enable' }).getByRole('button', { name: 'Dismiss notification' })
     await expect(dismiss).toBeVisible()
     // Before the page, so that the keyboard reaches it without going through the whole list.
     await expect(page.getByRole('button').first()).toHaveAccessibleName('Dismiss notification')
@@ -126,7 +126,92 @@ test.describe('Messages about failed actions', () => {
     await reload
     await expect(page.getByRole('alert')).toHaveCount(2)
     await expect(dismiss).toBeFocused()
-    // The last known list is still there, next to the error.
+    // The last known list is still there.
+    await expect(row(page)).toBeVisible()
+  })
+
+  const stored = async (request: APIRequestContext) => {
+    const users = await (await request.get('/api/v1/users', { headers: authHeader(token) })).json() as { id: string; name: string }[]
+    return users.filter((user) => user.id === id || user.name === name)
+  }
+  const outdated = (page: Page) => page.getByRole('alert').filter({ hasText: 'This list may be out of date' })
+  async function save(page: Page) {
+    await page.getByRole('dialog').getByRole('button', { name: /^save$/i }).click()
+  }
+
+  test('editing from an outdated list keeps what was saved before', async ({ page, request }) => {
+    await page.route(LIST, (route) => route.abort('connectionfailed'))
+    await button(page, 'Edit').click()
+    await page.getByRole('dialog').getByRole('button', { name: '50 GB' }).click()
+    await save(page)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(outdated(page)).toBeVisible()
+    await expect(row(page)).toContainText('Unlimited')
+
+    await button(page, 'Edit').click()
+    await page.getByRole('dialog').getByLabel('Name').fill(`${name}-renamed`)
+    await save(page)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(await stored(request)).toMatchObject([{ name: `${name}-renamed`, quota: 50 * 1024 ** 3 }])
+  })
+
+  test('an outdated list is pointed out where it can be seen, and can be loaded again', async ({ page, request }) => {
+    const others: { id: string }[] = []
+    try {
+      for (let i = 0; i < 15; i++) others.push(await createUser(request, token, uniqueName('aaa')))
+      await page.setViewportSize({ width: 390, height: 740 })
+      await comeBack(page)
+      await expect(page.getByRole('row', { name: /aaa-/ })).toHaveCount(15)
+      await button(page, 'Delete').scrollIntoViewIfNeeded()
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+      await page.route(LIST, (route) => route.abort('connectionfailed'))
+      await button(page, 'Delete').click()
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
+
+      await expect(outdated(page)).toBeInViewport()
+      await page.unroute(LIST)
+      await outdated(page).getByRole('button', { name: 'Retry' }).click()
+      await expect(row(page)).toHaveCount(0)
+      await expect(page.getByRole('alert')).toHaveCount(0)
+    } finally {
+      for (const user of others) await deleteUser(request, token, user.id)
+    }
+  })
+
+  test('says to check the list when a new user may have been added anyway', async ({ page, request }) => {
+    const newName = uniqueName('maybe')
+    try {
+      await page.route(LIST, async (route) => {
+        if (route.request().method() !== 'POST') return route.continue()
+        await route.fetch()
+        await route.fulfill({ status: 500 })
+      })
+      await page.getByRole('button', { name: /add user/i }).click()
+      await page.getByRole('dialog').getByLabel('Name').fill(newName)
+      await save(page)
+      await expect(page.getByRole('dialog')).toContainText('The user may have been added anyway. Close this form and check the list before you try again.')
+      await page.getByRole('button', { name: 'Close user form' }).click()
+      await expect(page.getByRole('row', { name: new RegExp(newName) })).toBeVisible()
+    } finally {
+      const users = await (await request.get('/api/v1/users', { headers: authHeader(token) })).json() as { id: string; name: string }[]
+      for (const user of users.filter((u) => u.name === newName)) await deleteUser(request, token, user.id)
+    }
+  })
+
+  test('a slow first answer is used when a newer request failed', async ({ page }) => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let requests = 0
+    await page.route(LIST, async (route) => {
+      if (++requests > 1) return route.abort('connectionfailed')
+      await held
+      await route.continue()
+    })
+    await page.reload()
+    await expect.poll(() => requests).toBe(1)
+    await comeBack(page)
+    await expect(page.getByRole('alert')).toBeVisible()
+    release()
     await expect(row(page)).toBeVisible()
   })
 })

@@ -9,16 +9,19 @@ export function useList<T>(fetchList: () => Promise<T[]>, fallbackError: string)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const lastRequest = useRef(0)
+  const lastAnswer = useRef(0)
 
   const load = useCallback(async () => {
     const request = ++lastRequest.current
     try {
       const data = await fetchList()
       // A slower answer to an earlier request must not replace a newer one.
-      if (request !== lastRequest.current) return
+      if (request < lastAnswer.current) return
+      lastAnswer.current = request
       setItems(data)
       setLoaded(true)
-      setError(null)
+      // After a newer request failed, this answer may be out of date: the error stays.
+      if (request === lastRequest.current) setError(null)
     } catch (e) {
       if (request === lastRequest.current) setError(e instanceof Error ? e.message : fallbackError)
     } finally {
@@ -41,5 +44,11 @@ export function useList<T>(fetchList: () => Promise<T[]>, fallbackError: string)
     await load()
   }, [load])
 
-  return { items, loading, loaded, error, load, change }
+  const retry = useCallback(() => {
+    setError(null)
+    void load()
+  }, [load])
+  const clearError = useCallback(() => setError(null), [])
+
+  return { items, loading, loaded, error, load, change, retry, clearError }
 }

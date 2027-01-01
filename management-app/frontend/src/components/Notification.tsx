@@ -12,8 +12,8 @@ const ICONS: Record<NotificationVariant, IconName> = {
   error: 'alertCircle',
 }
 
-// Shared by all notifications, so that they line up instead of covering each other. First in the page, so that the
-// keyboard reaches them before a long list.
+// Shared by all notifications, so that they line up instead of covering each other. Before the page's content, so
+// that there is no long list between the start of the page and a notification.
 const stack = document.createElement('div')
 stack.className = styles.stack
 document.body.prepend(stack)

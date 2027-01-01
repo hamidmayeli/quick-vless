@@ -6,6 +6,7 @@ import { ApiError } from '@/services/api'
 import type { Admin } from '@/types'
 import { Icon } from '@/components/Icon'
 import { Notification } from '@/components/Notification'
+import { OutdatedListNotification } from '@/components/OutdatedListNotification'
 import ui from '@/styles/ui.module.css'
 
 // Mirrors the backend's username rule.
@@ -24,7 +25,7 @@ function initials(name: string) {
 }
 
 export function AdminsPage() {
-  const { admins, loaded, error, create, remove } = useAdmins()
+  const { admins, loaded, error, create, remove, retry, clearError } = useAdmins()
   const { run, error: actionError, clearError: clearActionError } = useAction(admins)
   const confirm = useConfirm()
   const [creating, setCreating] = useState(false)
@@ -80,11 +81,12 @@ export function AdminsPage() {
     await run(`delete ${admin.username}`, () => remove(admin.username), (list) => !list.some((a) => a.username === admin.username))
   }
 
-  const loadError = error && (
-    <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
-  )
   // Once there is a list, it stays on screen, also while it loads again or when that fails.
-  if (!loaded) return loadError || <p className={ui.state} role="status"><span className={ui.spinner} />Loading admins…</p>
+  if (!loaded) {
+    return error
+      ? <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
+      : <p className={ui.state} role="status"><span className={ui.spinner} />Loading admins…</p>
+  }
 
   const hasOtherAdmins = admins.some((a) => a.role !== 'super_admin')
   const pending = admins.filter((a) => a.status !== 'active').length
@@ -92,7 +94,7 @@ export function AdminsPage() {
   return (
     <div className={ui.page}>
       {actionError && <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />}
-      {loadError}
+      {error && <OutdatedListNotification error={error} onRetry={retry} onDismiss={clearError} />}
       {creating && (
         <div className={ui.overlay} onClick={() => setCreating(false)} role="presentation">
           <form
