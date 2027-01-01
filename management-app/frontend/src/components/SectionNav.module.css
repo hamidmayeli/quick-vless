@@ -37,6 +37,9 @@
 
 .panel {
   width: var(--panel-width);
+  /* Centred, so it has to clear the top bar on both sides. */
+  max-height: calc(100dvh - 10rem);
+  overflow-y: auto;
   margin: 0;
   padding: 0.5rem;
   border: 1px solid var(--border-strong);
@@ -48,10 +51,11 @@
   pointer-events: auto;
   /* Hidden, not just off-screen, so closed links can't be tabbed to. */
   visibility: hidden;
-  transition: visibility 0.25s;
+  /* Only hiding waits for the slide; showing is instant so Tab reaches the links right away. */
+  transition: visibility 0s 0.25s;
 }
 
-.open .panel { visibility: visible; }
+.open .panel { visibility: visible; transition-delay: 0s; }
 
 .link {
   display: block;
@@ -75,6 +79,9 @@
 
   .open { transform: none; }
 
-  /* The handle meets the panel at this corner. */
-  .panel { border-bottom-left-radius: 0; }
+  .panel {
+    max-height: calc(100dvh - 6.5rem - env(safe-area-inset-bottom));
+    /* The handle meets the panel at this corner. */
+    border-bottom-left-radius: 0;
+  }
 }

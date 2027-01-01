@@ -91,7 +91,9 @@ export function UsagePage() {
 
   return (
     <div className={ui.page}>
-      <div id={SECTIONS.overview.id} tabIndex={-1} className={`${ui.pageHeader} ${styles.sectionTop}`}>
+      {/* First, so keyboard users reach it before the charts it skips. */}
+      <SectionNav items={SECTION_LIST} />
+      <div id={SECTIONS.overview.id} role="region" aria-label={SECTIONS.overview.label} tabIndex={-1} className={`${ui.pageHeader} ${styles.sectionTop}`}>
         <div>
           <h2 className={ui.pageTitle}>Usage Report</h2>
           <p className={ui.pageSubtitle}>{periodLabel} · times shown in {timeZoneLabel}</p>
@@ -187,18 +189,18 @@ export function UsagePage() {
         </div>
       </div>
 
-      <div id={SECTIONS.allUsers.id} tabIndex={-1} className={styles.section}>
+      <div id={SECTIONS.allUsers.id} role="region" aria-label={SECTIONS.allUsers.label} tabIndex={-1} className={styles.section}>
         <AggregateUsageChart records={chartRecords} users={users} isSuperAdmin={isSuperAdmin} grouping={grouping} timeZone={timeZone} />
       </div>
       <div className={styles.reportGrid}>
-        <div id={SECTIONS.share.id} tabIndex={-1} className={styles.section}>
+        <div id={SECTIONS.share.id} role="region" aria-label={SECTIONS.share.label} tabIndex={-1} className={styles.section}>
           <UsageShareChart summaries={summaries} colors={colors} />
         </div>
-        <div id={SECTIONS.perUser.id} tabIndex={-1} className={styles.section}>
+        <div id={SECTIONS.perUser.id} role="region" aria-label={SECTIONS.perUser.label} tabIndex={-1} className={styles.section}>
           <UsagePerUserChart summaries={summaries} records={chartRecords} />
         </div>
       </div>
-      <div id={SECTIONS.byUser.id} tabIndex={-1} className={styles.section}>
+      <div id={SECTIONS.byUser.id} role="region" aria-label={SECTIONS.byUser.label} tabIndex={-1} className={styles.section}>
         <UserUsageChart
           records={chartRecords}
           summaries={summaries}
@@ -209,10 +211,9 @@ export function UsagePage() {
           onSelectedUserIdsChange={setSelectedUserIds}
         />
       </div>
-      <div id={SECTIONS.weekly.id} tabIndex={-1} className={styles.section}>
+      <div id={SECTIONS.weekly.id} role="region" aria-label={SECTIONS.weekly.label} tabIndex={-1} className={styles.section}>
         <WeeklyComparisonChart records={records} anchor={anchor} timeZone={timeZone} />
       </div>
-      <SectionNav items={SECTION_LIST} />
     </div>
   )
 }
