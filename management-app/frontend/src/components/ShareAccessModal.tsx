@@ -20,6 +20,30 @@ type CopyTarget = 'link' | 'qr'
 const originFor = (domainOverride: string | null | undefined) =>
   domainOverride ? `https://${domainOverride}` : window.location.origin
 
+const listFormat = new Intl.ListFormat('en')
+
+/** Why the link doesn't work, or is about to stop working. Null when access is fine. */
+function accessWarning(user: User, usedBytes: number | undefined): string | null {
+  // Same rules as the server, which checks every few minutes and disables whoever matches: the expiry day is in UTC and already counts as expired.
+  const reasons: string[] = []
+  const fixes: string[] = []
+  if (user.expiry && new Date().toISOString().slice(0, 10) >= user.expiry) {
+    reasons.push('has expired')
+    fixes.push('extend the expiry date')
+  }
+  if (user.quota != null && usedBytes != null && usedBytes >= user.quota) {
+    reasons.push('has used up their quota')
+    fixes.push('raise the quota')
+  }
+  if (reasons.length === 0) {
+    return user.enabled ? null : "This user is disabled. The link won't work until you enable them."
+  }
+  const reason = `This user ${reasons.join(' and ')}`
+  return user.enabled
+    ? `${reason} and will be disabled within a few minutes. To keep the link working, ${fixes.join(' and ')}.`
+    : `${reason}, so the link won't work. To fix it, ${listFormat.format([...fixes, 'enable them'])}.`
+}
+
 export function ShareAccessModal({ user, usedBytes, onClose }: ShareAccessModalProps) {
   // Null until the domain override is known, so a link with the wrong host is never shown as final.
   const [origin, setOrigin] = useState<string | null>(() => {
@@ -30,6 +54,7 @@ export function ShareAccessModal({ user, usedBytes, onClose }: ShareAccessModalP
   const [copied, setCopied] = useState<CopyTarget | null>(null)
   const [copyError, setCopyError] = useState<string | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const warning = accessWarning(user, usedBytes)
   const link = origin && `${origin}/api/v1/config/${user.id}`
 
   useEffect(() => {
@@ -90,10 +115,10 @@ export function ShareAccessModal({ user, usedBytes, onClose }: ShareAccessModalP
         </div>
 
         <div className={ui.modalBody}>
-          {!user.enabled && (
+          {warning && (
             <p className={ui.alertWarning}>
               <Icon name="alert" size={16} />
-              <span className={ui.alertBody}>This user is disabled. The link won&apos;t work until you enable them.</span>
+              <span className={ui.alertBody}>{warning}</span>
             </p>
           )}
           {usedFallback && (
@@ -120,6 +145,11 @@ export function ShareAccessModal({ user, usedBytes, onClose }: ShareAccessModalP
           <p className={styles.hint}>
             Scan this in a VLESS app, or send the link. Anyone who has it can use this connection.
           </p>
+          {user.single_connection && (
+            <p className={styles.hint}>
+              Opening the link disconnects the device in use, and a chat app&apos;s link preview can do that too.
+            </p>
+          )}
           <code className={styles.link}>{link ?? 'Loading link…'}</code>
 
           <div className={styles.actions}>
@@ -130,6 +160,10 @@ export function ShareAccessModal({ user, usedBytes, onClose }: ShareAccessModalP
               {copied === 'qr' ? 'Copied!' : 'Copy QR'}
             </button>
           </div>
+          <span className={styles.visuallyHidden} role="status">
+            {copied === 'link' && 'Link copied'}
+            {copied === 'qr' && 'QR code copied'}
+          </span>
           {copyError && (
             <p className={ui.alertError} role="alert">
               <Icon name="alertCircle" size={16} />
@@ -139,7 +173,7 @@ export function ShareAccessModal({ user, usedBytes, onClose }: ShareAccessModalP
 
           <dl className={styles.details}>
             <dt>Data used</dt>
-            <dd>{formatBytes(usedBytes ?? 0)}{user.quota == null ? ', no limit' : ` of ${formatQuota(user.quota)}`}</dd>
+            <dd>{usedBytes == null ? '—' : formatBytes(usedBytes)}{user.quota == null ? ', no limit' : ` of ${formatQuota(user.quota)}`}</dd>
             <dt>Devices</dt>
             <dd>{user.single_connection ? 'One at a time' : 'Any number'}</dd>
             <dt>Expires</dt>

@@ -12,6 +12,8 @@ function bytesToGb(bytes: number): number {
 export function useUsage(users: User[]) {
   const [records, setRecords] = useState<UsageRecord[]>([])
   const [loading, setLoading] = useState(true)
+  // Stays true after the first success, so callers can tell "no traffic" from "not known".
+  const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -19,6 +21,7 @@ export function useUsage(users: User[]) {
     setError(null)
     try {
       setRecords(await usageApi.list())
+      setLoaded(true)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load usage')
     } finally {
@@ -44,5 +47,5 @@ export function useUsage(users: User[]) {
     }
   })
 
-  return { summaries, loading, error }
+  return { summaries, loading, loaded, error }
 }

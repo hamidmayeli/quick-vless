@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useUsers } from '@/hooks/useUsers'
 import { useUsage } from '@/hooks/useUsage'
 import type { User } from '@/types'
@@ -85,20 +85,23 @@ interface UsersPageProps {
 
 export function UsersPage({ showOwner }: UsersPageProps) {
   const { users, loading, error, create, update, remove, toggle } = useUsers()
-  const { summaries } = useUsage(users)
+  const { summaries, loaded: usageLoaded } = useUsage(users)
   const [editing, setEditing] = useState<User | null>(null)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<UserForm>(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
-  const [sharing, setSharing] = useState<User | null>(null)
+  const [sharingId, setSharingId] = useState<string | null>(null)
+  const shareButtonRef = useRef<HTMLButtonElement>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  // Looked up on every render, so the dialog follows refreshes and closes if the user is deleted.
+  const sharing = users.find((user) => user.id === sharingId)
   const formOpen = creating || editing !== null
 
   const usedBytesById = useMemo(
-    () => new Map(summaries.map((summary) => [summary.userId, summary.totalBytes])),
-    [summaries],
+    () => new Map(usageLoaded ? summaries.map((summary) => [summary.userId, summary.totalBytes]) : []),
+    [summaries, usageLoaded],
   )
 
   const counts = useMemo(() => {
@@ -164,6 +167,16 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     setForm({ name: user.name, quota: user.quota == null ? '' : formatQuota(user.quota), expiry: user.expiry, single_connection: user.single_connection, enabled: user.enabled })
     setFormError(null)
     setCreating(false)
+  }
+
+  function openShare(userId: string, button: HTMLButtonElement) {
+    shareButtonRef.current = button
+    setSharingId(userId)
+  }
+
+  function closeShare() {
+    setSharingId(null)
+    shareButtonRef.current?.focus()
   }
 
   function closeForm() { setEditing(null); setCreating(false) }
@@ -441,7 +454,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
                           </td>
                           <td data-label="Actions" className={ui.cellCardActions}>
                             <div className={ui.cellActions}>
-                              <button type="button" className={`${ui.btn} ${ui.btnSm}`} onClick={() => setSharing(u)}>
+                              <button type="button" className={`${ui.btn} ${ui.btnSm}`} onClick={(event) => openShare(u.id, event.currentTarget)}>
                                 <Icon name="qrCode" size={15} />
                                 Share access
                               </button>
@@ -480,7 +493,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
       )}
 
       {sharing && (
-        <ShareAccessModal user={sharing} usedBytes={usedBytesById.get(sharing.id)} onClose={() => setSharing(null)} />
+        <ShareAccessModal user={sharing} usedBytes={usedBytesById.get(sharing.id)} onClose={closeShare} />
       )}
     </div>
   )

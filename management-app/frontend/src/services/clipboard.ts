@@ -17,6 +17,7 @@ export function copyTextToClipboard(text: string): Promise<void> {
 }
 
 function copyWithExecCommand(text: string): boolean {
+  const focused = document.activeElement
   const input = document.createElement('textarea')
   input.value = text
   input.setAttribute('readonly', '')
@@ -25,15 +26,15 @@ function copyWithExecCommand(text: string): boolean {
   document.body.append(input)
   input.select()
   input.setSelectionRange(0, text.length)
-  let copied: boolean
   try {
-    copied = document.execCommand('copy')
+    return document.execCommand('copy')
   } catch {
-    input.remove()
     return false
+  } finally {
+    input.remove()
+    // Selecting the textarea took the focus; without this, keyboard users get thrown out of an open dialog.
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
   }
-  input.remove()
-  return copied
 }
 
 /** Copies a canvas as a PNG. Needs a secure context; there is no fallback for images. */
