@@ -6,6 +6,8 @@ set -euo pipefail
 #
 #  Refuses to start unless the login user has a usable key, and
 #  undoes the change unless you confirm that a new login works.
+#  If it is killed or the server loses power before you answer,
+#  passwords stay off.
 # ============================================================
 
 DROPIN_DIR=/etc/ssh/sshd_config.d
@@ -64,20 +66,73 @@ SSHD="$(command -v sshd || echo /usr/sbin/sshd)"
 mkdir -p /run/sshd
 chmod 0755 /run/sshd
 
+# Two runs at once would undo each other's changes.
+exec 9>/run/easy-xray-secure-ssh.lock
+flock -n 9 || die "This script is already running, maybe in a session that lost its connection. It gives up within $CONFIRM_SECONDS seconds; try again then."
+
 # ------------------------------------------------------------
 # Helpers
 # ------------------------------------------------------------
 
-# The value sshd really uses for an account, after every included file and Match block.
-CLIENT_ADDR="${SSH_CONNECTION:-192.0.2.1}"
-CLIENT_ADDR="${CLIENT_ADDR%% *}"
+# The value sshd uses for an account connecting from a typical address. Match blocks for particular
+# addresses or ports don't show up here; password_match_rules finds those.
 effective() { # user setting
-  "$SSHD" -T -C "user=$1,host=client,addr=$CLIENT_ADDR,laddr=127.0.0.1,lport=22" |
+  "$SSHD" -T -C "user=$1,host=client,addr=192.0.2.1,laddr=127.0.0.1,lport=22" |
     awk -v key="$2" '$1 == key { sub(/^[^ ]+ /, ""); print }'
 }
 
 password_login_on() { # user
   [[ "$(effective "$1" passwordauthentication)" != no || "$(effective "$1" kbdinteractiveauthentication)" != no ]]
+}
+
+# Match blocks that turn passwords on for some connections, as "file: Match ...".
+password_match_rules() { # file [enclosing Match]
+  local file="$1" match="${2:-}" line pattern included
+  local -a words
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"
+    read -r -a words <<<"${line//[=\"]/ }"
+    [[ ${#words[@]} -gt 1 ]] || continue
+    case "${words[0],,}" in
+      match) match="${words[*]}" ;;
+      include)
+        for pattern in "${words[@]:1}"; do
+          [[ "$pattern" == /* ]] || pattern="/etc/ssh/$pattern"
+          # shellcheck disable=SC2086  # Include takes wildcards.
+          for included in $pattern; do
+            if [[ -f "$included" ]]; then password_match_rules "$included" "$match"; fi
+          done
+        done ;;
+      passwordauthentication|kbdinteractiveauthentication|challengeresponseauthentication)
+        if [[ -n "$match" && "${words[1],,}" != no ]]; then echo "$file: $match"; fi ;;
+    esac
+  done <"$file"
+}
+
+# Login methods the running server offers on each address it listens on. Unlike the config files,
+# this includes options sshd was started with.
+offered_methods() {
+  local address host
+  while read -r address; do
+    host="${address%:*}"
+    host="${host//[\[\]]/}"
+    case "$host" in 0.0.0.0) host=127.0.0.1 ;; ::) host=::1 ;; esac
+    ssh -F /dev/null -p "${address##*:}" -l "$LOGIN_USER" -o BatchMode=yes -o PreferredAuthentications=none \
+      -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 "$host" true </dev/null 2>&1 |
+      sed -n 's/.*Permission denied (\(.*\)).*/\1/p' || true
+  done <<<"$("$SSHD" -T | awk '$1 == "listenaddress" { print $2 }')"
+}
+
+# Gives up if the running server still offers passwords. A reload takes a moment, so it tries a few times.
+check_running_server() {
+  local methods="" attempt
+  for attempt in 1 2 3 4 5; do
+    methods="$(offered_methods)"
+    [[ "$methods" =~ (^|,|$'\n')(password|keyboard-interactive)(,|$'\n'|$) ]] || break
+    [[ "$attempt" -lt 5 ]] || die "The running SSH server still offers password login. It may be started with its own options: check SSHD_OPTS in /etc/default/ssh."
+    sleep 1
+  done
+  [[ -n "$methods" ]] || warn "Could not connect to the SSH server from here to check which login methods it offers."
 }
 
 # Reloading keeps open sessions. Fails if nothing could be told to re-read its config.
@@ -87,7 +142,7 @@ reload_sshd() {
     local unit
     for unit in ssh.service sshd.service; do
       if systemctl is-active --quiet "$unit"; then
-        systemctl reload "$unit"
+        systemctl reload "$unit" 9>&-
         # A bare return would give the status from before the trap when rollback calls this.
         return $?
       fi
@@ -95,7 +150,7 @@ reload_sshd() {
     # Socket activation with no server running yet: the next connection starts one with the new config.
     systemctl is-active --quiet ssh.socket || systemctl is-active --quiet sshd.socket
   else
-    service ssh reload || service sshd reload
+    service ssh reload 9>&- || service sshd reload 9>&-
   fi
 }
 
@@ -104,12 +159,35 @@ as_login_user() {
   if [[ "$LOGIN_USER" == root ]]; then "$@"; else runuser -u "$LOGIN_USER" -- "$@"; fi
 }
 
-# Public keys that give a normal login. Cloud images put a command= key on root that only prints a message.
-usable_keys() {
+all_keys() {
   local file
   for file in "${KEY_FILES[@]}"; do
-    as_login_user cat "$file" 2>/dev/null | grep -v -E '^[[:space:]]*(#|$)|command=' || true
+    as_login_user cat "$file" 2>/dev/null | grep -v -E '^[[:space:]]*(#|$)' || true
   done
+}
+
+# Lines that don't give a normal login. Cloud images put a command= key on root that only prints a message.
+NO_LOGIN='command=|cert-authority'
+usable_keys() { all_keys | grep -v -E "$NO_LOGIN" || true; }
+
+# Whether the server's lists of allowed and denied accounts clearly let the account in.
+allowed_by_lists() {
+  local allowed group
+  [[ -z "$(effective "$LOGIN_USER" denyusers)$(effective "$LOGIN_USER" denygroups)" ]] || return 1
+  allowed="$(effective "$LOGIN_USER" allowusers | tr '\n' ' ')"
+  [[ -z "$allowed" || " $allowed " == *" $LOGIN_USER "* ]] || return 1
+  allowed="$(effective "$LOGIN_USER" allowgroups | tr '\n' ' ')"
+  [[ -n "$allowed" ]] || return 0
+  for group in $(id -nG "$LOGIN_USER"); do
+    if [[ " $allowed " == *" $group "* ]]; then return 0; fi
+  done
+  return 1
+}
+
+# For doubts that only a real login can settle.
+needs_test() {
+  [[ "$ASSUME_YES" != true ]] || die "$1 Run this again without --yes, so you can test the login."
+  warn "$1 Test the login carefully before you answer yes."
 }
 
 # ------------------------------------------------------------
@@ -165,6 +243,9 @@ while IFS= read -r key; do
   if [[ ! "$key" =~ ^(ssh-|ecdsa-|sk-)[^[:space:]]+[[:space:]]+([A-Za-z0-9+/=]+) ]] || ! ssh-keygen -l -f - <<<"$key" >/dev/null 2>&1; then
     die "Not a valid public key: ${key:0:60}"
   fi
+  if all_keys | grep -E "$NO_LOGIN" | grep -F -- "${BASH_REMATCH[2]}" >/dev/null; then
+    die "This key is already listed for $LOGIN_USER with a limit (command= or cert-authority), which sshd would apply. Remove that line from ${KEY_FILES[*]} first."
+  fi
   if usable_keys | grep -F -- "${BASH_REMATCH[2]}" >/dev/null; then
     info "Key already present: $(ssh-keygen -l -f - <<<"$key")"
     continue
@@ -187,14 +268,31 @@ KEY_LIST="$(usable_keys | ssh-keygen -l -f - 2>/dev/null)" ||
 for file in "${KEY_FILES[@]}"; do
   [[ "$file" == "$LOGIN_HOME"/* ]] || continue
   for path in "$file" "$(dirname "$file")"; do
-    if [[ -e "$path" && "$path" != "$LOGIN_HOME" ]]; then as_login_user chmod go-w "$path"; fi
+    [[ -e "$path" && "$path" != "$LOGIN_HOME" ]] || continue
+    owner="$(stat -L -c %U "$path")"
+    [[ "$owner" == root || "$owner" == "$LOGIN_USER" ]] ||
+      die "$path belongs to $owner, so sshd ignores its keys. Run: chown $LOGIN_USER $path"
+    if [[ -n "$(find -L "$path" -maxdepth 0 -perm /022)" ]]; then
+      as_login_user chmod go-w "$path" 2>/dev/null ||
+        die "Other accounts can write to $path, so sshd ignores its keys. Run: chmod go-w $path"
+    fi
   done
 done
 [[ -z "$(find -L "$LOGIN_HOME" -maxdepth 0 -perm /022)" ]] ||
   die "Other accounts can write to $LOGIN_HOME, so sshd may ignore its keys. Run: chmod go-w $LOGIN_HOME"
 
-info "Keys that can log in as $LOGIN_USER:"
+info "Keys found for $LOGIN_USER:"
 while IFS= read -r line; do echo "        $line"; done <<<"$KEY_LIST"
+
+if ! usable_keys | grep -v -E 'from=|expiry-time=' | ssh-keygen -l -f - >/dev/null 2>&1; then
+  needs_test "Every key for $LOGIN_USER only works from certain addresses or until a certain date (from= or expiry-time=)."
+fi
+allowed_by_lists || needs_test "This server limits which accounts can log in (AllowUsers, AllowGroups, DenyUsers or DenyGroups), and $LOGIN_USER may not be one of them."
+if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "$LOGIN_USER" ]]; then
+  sudo_home="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+  [[ -s "$sudo_home/.ssh/authorized_keys" ]] ||
+    warn "$SUDO_USER has no SSH key, so that account can't log in over SSH once passwords are off."
+fi
 
 if [[ "$ASSUME_YES" != true ]] && ! { : </dev/tty; } 2>/dev/null; then
   die "There is no terminal to confirm on. Run this in an interactive SSH session, or pass --yes."
@@ -203,26 +301,37 @@ fi
 # ------------------------------------------------------------
 # Apply, undoing everything unless it is confirmed
 # ------------------------------------------------------------
-PREVIOUS=""
-[[ ! -f "$DROPIN" ]] || PREVIOUS="$(<"$DROPIN")"
+# Only *.conf files are read, so a setting from an earlier run is out of the way here.
+BACKUP="$DROPIN.bak"
+HAD_PREVIOUS=false
+[[ ! -f "$DROPIN" ]] || HAD_PREVIOUS=true
 
 # Also runs when the connection drops, so nothing here may stop at a failed write to the terminal.
 rollback() {
   set +e
   trap '' HUP INT TERM PIPE
-  if [[ -n "$PREVIOUS" ]]; then printf '%s\n' "$PREVIOUS" >"$DROPIN"; else rm -f "$DROPIN"; fi
-  if reload_sshd; then
+  local restored=true
+  if [[ "$HAD_PREVIOUS" == false ]]; then
+    rm -f "$DROPIN" || restored=false
+  elif [[ -f "$BACKUP" ]]; then
+    mv -f "$BACKUP" "$DROPIN" || restored=false
+  fi
+  if [[ "$restored" == false ]]; then
+    warn "Could not restore the SSH settings. Password login may be off: check $DROPIN yourself before you disconnect."
+  elif reload_sshd; then
     warn "The change was not kept. SSH settings are back to what they were."
   else
     warn "Restored the SSH settings, but could not reload the SSH server. Restart it yourself."
   fi
 }
+rm -f "$BACKUP"
 trap rollback EXIT
 # Only note the signal. Exiting here could cut rollback short when the signal arrives just as it starts.
 INTERRUPTED=false
 trap 'INTERRUPTED=true' HUP INT TERM
 
 mkdir -p "$DROPIN_DIR"
+[[ "$HAD_PREVIOUS" == false ]] || mv "$DROPIN" "$BACKUP"
 # ChallengeResponseAuthentication is the name OpenSSH before 8.7 uses for KbdInteractiveAuthentication.
 cat >"$DROPIN" <<'EOF'
 # Written by easy-xray's secure-ssh.sh. Undo with: secure-ssh.sh --revert
@@ -235,16 +344,19 @@ chmod 644 "$DROPIN"
 
 "$SSHD" -t || die "sshd rejected the new settings."
 if password_login_on "$LOGIN_USER" || [[ "$(effective "$LOGIN_USER" pubkeyauthentication)" != yes ]]; then
-  die "Another SSH setting overrides the new ones. Check /etc/ssh/sshd_config for a Match block, and that it has 'Include $DROPIN_DIR/*.conf' at the top."
+  die "Another SSH setting overrides the new ones. Look for a Match block, a file in $DROPIN_DIR that sorts before ${DROPIN##*/}, or a setting above the 'Include $DROPIN_DIR/*.conf' line in /etc/ssh/sshd_config. That line may also be missing."
 fi
 reload_sshd || die "Could not reload the SSH server."
+MATCH_RULES="$(password_match_rules /etc/ssh/sshd_config)"
+# A rule for local addresses would make this connection look wrong, and the rules are reported anyway.
+[[ -n "$MATCH_RULES" ]] || check_running_server
 
 if [[ "$ASSUME_YES" != true ]]; then
   cat <<EOF
 
 Password login is now off. Keep this session open and test the key from a NEW terminal on your computer:
 
-  ssh -o PreferredAuthentications=publickey $LOGIN_USER@YOUR_SERVER
+  ssh -o ControlPath=none -o PreferredAuthentications=publickey $LOGIN_USER@YOUR_SERVER
 
 EOF
   answer=""
@@ -257,13 +369,16 @@ EOF
     ((status > 128)) || break # Above 128 means no answer yet.
   done
   [[ "$answer" == [Yy][Ee][Ss] ]] || exit 1
+  # Something else may have changed the settings while this waited.
+  if [[ ! -f "$DROPIN" ]] || password_login_on "$LOGIN_USER"; then die "The SSH settings changed in the meantime. Run this again."; fi
 fi
 trap - EXIT HUP INT TERM
+rm -f "$BACKUP"
 
-# A Match block can still turn passwords on for some accounts.
-while IFS=: read -r name _ uid _ _ _ shell; do
-  [[ "$uid" -eq 0 || "$uid" -ge 1000 ]] && [[ ! "$shell" =~ (nologin|false)$ ]] || continue
-  if password_login_on "$name"; then warn "Password login is still on for $name because of a Match block in the SSH configuration."; fi
-done <<<"$(getent passwd)"
-
-info "Done. SSH accepts keys only. To undo this: secure-ssh.sh --revert"
+if [[ -n "$MATCH_RULES" ]]; then
+  warn "Password login is off, except where these rules in the SSH configuration turn it on:"
+  while IFS= read -r line; do echo "        $line" >&2; done <<<"$MATCH_RULES"
+else
+  info "Done. SSH accepts keys only."
+fi
+info "To undo this: sudo bash $0 --revert"
