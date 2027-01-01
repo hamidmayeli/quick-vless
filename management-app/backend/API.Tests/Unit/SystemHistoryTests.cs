@@ -81,11 +81,8 @@ public sealed class SystemHistoryTests : IDisposable
     public void FilesFromAWrongClock_DoNotPushOutTheHistory(int days, int futureFiles)
     {
         Directory.CreateDirectory(_dir);
-        void Write(long from) => File.WriteAllLines(
-            Path.Combine(_dir, DateTimeOffset.FromUnixTimeSeconds(from).ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".csv"),
-            Enumerable.Range(0, 5_760).Select(i => SystemHistory.Format(Sample(from + i * 15))));
-        for (var day = days; day >= 0; day--) Write(Midnight - day * Day);
-        for (var day = 1; day <= futureFiles; day++) Write(Midnight + (20 + day) * Day);
+        for (var day = days; day >= 0; day--) WriteFullDay(Midnight - day * Day);
+        for (var day = 1; day <= futureFiles; day++) WriteFullDay(Midnight + (20 + day) * Day);
 
         var history = Create(days);
         var now = Midnight + Day - 15;
@@ -96,6 +93,29 @@ public sealed class SystemHistoryTests : IDisposable
         Assert.Equal(days * 5_760 + 1, history.Between(Midnight + Day - days * Day, Midnight + Day).Count);
         Assert.Equal(days + 1 + Math.Min(futureFiles, days + 1), Files().Length);
     }
+
+    [Fact]
+    public void StartingWithAClockThatIsBehind_LeavesNoGapOnceItIsCorrected()
+    {
+        Directory.CreateDirectory(_dir);
+        for (var day = 2; day >= 0; day--) WriteFullDay(Midnight - day * Day);
+
+        // The newest day looks like a future file, so it is the first to go when memory is full.
+        var history = Create(days: 2);
+        var behind = Midnight - Day + 36_000;
+        history.Load(behind);
+        for (var i = 1; i <= 10; i++) history.Add(Sample(behind + i * 15));
+        Assert.Equal(5_750, history.Between(Midnight, Midnight + Day - 15).Count);
+
+        history.Add(Sample(Midnight + Day));
+
+        Assert.Equal(5_761, history.Between(Midnight, Midnight + Day).Count);
+        Assert.Equal(Midnight + Day, history.Latest?.Time);
+    }
+
+    private void WriteFullDay(long from) => File.WriteAllLines(
+        Path.Combine(_dir, DateTimeOffset.FromUnixTimeSeconds(from).ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".csv"),
+        Enumerable.Range(0, 5_760).Select(i => SystemHistory.Format(Sample(from + i * 15))));
 
     [Fact]
     public void WhenWritingFails_OldFilesAreStillRemovedAndTheSampleIsKept()
