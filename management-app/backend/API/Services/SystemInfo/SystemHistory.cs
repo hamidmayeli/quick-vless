@@ -32,7 +32,8 @@ public sealed class SystemHistory(SystemInfoOptions options)
 
         // Starts with what is in memory: a reload must not lose samples that couldn't be written, or whose file
         // was removed because of a wrong clock.
-        var samples = new List<SystemSample>(_samples);
+        var samples = new List<SystemSample>(_samples.Count + MaxSamples);
+        samples.AddRange(_samples);
         Exception? failure = null;
         foreach (var file in DayFiles())
         {
@@ -49,8 +50,17 @@ public sealed class SystemHistory(SystemInfoOptions options)
 
         // Samples from after today were taken with a wrong clock. They go first, so the limit drops them first.
         var today = now / 86_400;
-        var ordered = samples.DistinctBy(s => s.Time).OrderBy(s => s.Time / 86_400 <= today).ThenBy(s => s.Time);
-        var loaded = new Queue<SystemSample>(ordered.TakeLast(MaxSamples));
+        samples.Sort((a, b) => (a.Time / 86_400 <= today, a.Time).CompareTo((b.Time / 86_400 <= today, b.Time)));
+        // In place and without copies: a month of samples takes 20 MB.
+        var loaded = new Queue<SystemSample>(Math.Min(samples.Count, MaxSamples) + 1);
+        long? previous = null;
+        foreach (var sample in samples)
+        {
+            if (sample.Time == previous) continue;
+            previous = sample.Time;
+            loaded.Enqueue(sample);
+            if (loaded.Count > MaxSamples) loaded.Dequeue();
+        }
         lock (_lock) _samples = loaded;
         if (failure is not null) throw new IOException("Part of the history could not be read", failure);
     }
