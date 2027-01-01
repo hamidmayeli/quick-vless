@@ -100,7 +100,8 @@ public sealed class XrayRuntime(
 
     /// <summary>
     /// Call after users.json changed, with the secrets concerned. Gives Xray's config file and the running Xray
-    /// what users.json says now, whatever the change was. Returns false when Xray refused one of these secrets.
+    /// what users.json says now, whatever the change was. Returns false when Xray refused one of these secrets,
+    /// or didn't answer. A stopped Xray is fine: it reads the file when it starts.
     /// What Xray didn't confirm is sent again by <see cref="RetryAsync"/>.
     /// </summary>
     public async Task<bool> SyncAsync(params (string UserId, string Secret)[] changed)
@@ -262,7 +263,7 @@ public sealed class XrayRuntime(
     private void Remember(IEnumerable<(string UserId, string Secret)> changed) =>
         _unconfirmed.AddRange(changed.Except(_unconfirmed).ToList());
 
-    /// <summary>Returns the secrets that Xray refused. Repeating an add or a remove does nothing.</summary>
+    /// <summary>Returns the secrets that Xray refused or, when it doesn't answer, didn't confirm. Repeating an add or a remove does nothing.</summary>
     private async Task<HashSet<(string UserId, string Secret)>> SyncXrayLocked()
     {
         var refused = new HashSet<(string UserId, string Secret)>();
@@ -270,24 +271,25 @@ public sealed class XrayRuntime(
 
         var enabled = (await users.GetAllAsync()).Where(u => u.Enabled).ToLookup(u => u.Secret);
         var remaining = new List<(string UserId, string Secret)>();
-        var available = true;
+        var (available, timedOut) = (true, false);
         foreach (var entry in _unconfirmed)
         {
             foreach (var inbound in _inbounds)
             {
-                // Not worth asking for every user.
+                // Not worth asking, or waiting, for every user.
                 if (!available) break;
                 var result = enabled[entry.Secret].FirstOrDefault() is { } user
                     ? await xray.AddUserAsync(user, inbound.Tag, inbound.Flow)
                     : await xray.RemoveUserAsync(entry.UserId, entry.Secret, inbound.Tag);
-                if (result == XrayResult.Unavailable) available = false;
+                if (result is XrayResult.Unavailable or XrayResult.TimedOut) available = false;
+                if (result == XrayResult.TimedOut) timedOut = true;
                 if (result == XrayResult.Failed) refused.Add(entry);
             }
             if (!available || refused.Contains(entry)) remaining.Add(entry);
         }
         _unconfirmed.Clear();
         _unconfirmed.AddRange(remaining);
-        return refused;
+        return timedOut ? [.. remaining] : refused;
     }
 
     /// <summary>Rewrites the clients of the applied config from users.json. The structure stays the same, so Xray isn't restarted.</summary>

@@ -16,6 +16,8 @@ public enum XrayResult
     Done,
     /// <summary>Nothing is listening. When Xray starts, it reads the users from its config file.</summary>
     Unavailable,
+    /// <summary>Xray accepts connections but doesn't answer.</summary>
+    TimedOut,
     Failed,
 }
 
@@ -90,6 +92,11 @@ public sealed partial class XrayService : IXrayClient, IDisposable
             _logger.LogWarning("Xray gRPC unavailable — AddUser skipped for user {Id}", user.Id);
             return XrayResult.Unavailable;
         }
+        catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.DeadlineExceeded)
+        {
+            _logger.LogError("Xray did not answer — AddUser not confirmed for user {Id}", user.Id);
+            return XrayResult.TimedOut;
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "AddUser gRPC call failed for user {Id} on inbound {Tag}", user.Id, tag);
@@ -122,6 +129,11 @@ public sealed partial class XrayService : IXrayClient, IDisposable
         {
             _logger.LogWarning("Xray gRPC unavailable — RemoveUser skipped for user {Id}", userId);
             return XrayResult.Unavailable;
+        }
+        catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.DeadlineExceeded)
+        {
+            _logger.LogError("Xray did not answer — RemoveUser not confirmed for user {Id}", userId);
+            return XrayResult.TimedOut;
         }
         catch (Exception ex)
         {

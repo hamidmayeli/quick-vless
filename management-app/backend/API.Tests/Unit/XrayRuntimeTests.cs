@@ -304,6 +304,25 @@ public sealed class XrayRuntimeTests : IDisposable
     }
 
     [Fact]
+    public async Task Sync_XrayDoesNotAnswer_WaitsForItOnlyOnce()
+    {
+        var runtime = CreateRuntime();
+        await runtime.InitializeAsync();
+        var (alice, bob) = (await AddUserAsync("alice"), await AddUserAsync("bob"));
+        _xray.Result = XrayResult.TimedOut;
+        Assert.False(await SyncAsync(runtime, alice));
+        _xray.Calls.Clear();
+
+        // Bob's change is never sent, which must be reported too.
+        Assert.False(await SyncAsync(runtime, bob));
+        Assert.Single(_xray.Calls);
+
+        _xray.Result = XrayResult.Done;
+        await runtime.RetryAsync();
+        Assert.Equal(["secret-alice", "secret-bob"], _xray.Secrets.Order());
+    }
+
+    [Fact]
     public async Task Sync_ConfigCannotBeWritten_IsDoneByRetry()
     {
         var runtime = CreateRuntime();
