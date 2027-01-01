@@ -30,7 +30,10 @@ services:
     depends_on:
       - xray
     volumes:
-      - ./data/app:/data                  # users.json, admins.json, settings.json, usage_history/
+      - ./data/app:/data                  # users.json, admins.json, settings.json, usage_history/, system_history/
+      # The server's network counters, for the System page. Mount the folder, not just its "dev" file:
+      # from some kernel version on (7.0 for sure, 6.12 not yet), Docker can't start a container with that file mounted.
+      - /proc/1/net:/host/net:ro
       - ./xray:/etc/xray/profiles:ro
       - ./data/xray:/etc/xray/runtime
     environment:
@@ -40,6 +43,8 @@ services:
       - Storage__AdminsPath=/data/admins.json
       - Storage__UsageHistoryDir=/data/usage_history
       - Storage__SettingsPath=/data/settings.json
+      - Storage__SystemHistoryDir=/data/system_history
+      - System__HistoryDays=${SYSTEM_HISTORY_DAYS:-7}
       - Xray__ProfilesDir=/etc/xray/profiles
       - Xray__RuntimeDir=/etc/xray/runtime
       - Xray__DefaultProfile=${XRAY_DEFAULT_PROFILE:-vless-reality}

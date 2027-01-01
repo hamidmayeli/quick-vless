@@ -1,0 +1,101 @@
+using System.Globalization;
+
+namespace API.Services.SystemInfo;
+
+/// <summary>
+/// Recent samples, in memory and in one CSV file per day so they survive a restart. Old ones are removed
+/// by number, not by age, so that a wrong clock can't make the whole history look old.
+/// </summary>
+public sealed class SystemHistory(SystemInfoOptions options)
+{
+    private const int SamplesPerDay = 86_400 / SystemInfoOptions.SampleSeconds;
+
+    private readonly Lock _lock = new();
+    private readonly Queue<SystemSample> _samples = new();
+    private SystemSample? _latest;
+
+    public SystemSample? Latest
+    {
+        get { lock (_lock) return _latest; }
+    }
+
+    public void Load(long now)
+    {
+        Directory.CreateDirectory(options.HistoryDir);
+        DeleteOldFiles(DayFiles(), now);
+        lock (_lock)
+        {
+            // Files from after today were written with a wrong clock. They go first, so the limit drops them first.
+            foreach (var file in DayFiles().OrderBy(f => !IsAfter(f, now)))
+                foreach (var line in File.ReadLines(file))
+                    if (TryParseLine(line, out var sample)) Enqueue(sample);
+        }
+    }
+
+    /// <summary>Kept in memory even if writing the file fails, e.g. because the disk is full.</summary>
+    public void Add(SystemSample sample)
+    {
+        lock (_lock)
+        {
+            _latest = sample;
+            Enqueue(sample);
+        }
+        Directory.CreateDirectory(options.HistoryDir);
+        var file = Path.Combine(options.HistoryDir, $"{Day(sample.Time)}.csv");
+        // Before writing: on a full disk, this is what makes room again.
+        if (!File.Exists(file)) DeleteOldFiles([.. DayFiles(), file], sample.Time);
+        File.AppendAllText(file, Format(sample) + "\n");
+    }
+
+    public List<SystemSample> Between(long from, long to)
+    {
+        lock (_lock) return _samples.Where(s => s.Time >= from && s.Time <= to).ToList();
+    }
+
+    // The history starts and ends partway through a day, so it takes one day more than it covers.
+    private void Enqueue(SystemSample sample)
+    {
+        _samples.Enqueue(sample);
+        while (_samples.Count > (options.HistoryDays + 1) * SamplesPerDay) _samples.Dequeue();
+    }
+
+    /// <summary>Counts files from after today separately, so they can't push out the real history.</summary>
+    private void DeleteOldFiles(List<string> files, long now)
+    {
+        foreach (var group in files.Order(StringComparer.Ordinal).GroupBy(f => IsAfter(f, now)))
+            foreach (var file in group.SkipLast(options.HistoryDays + 1)) File.Delete(file);
+    }
+
+    private static bool IsAfter(string file, long now) =>
+        string.CompareOrdinal(Path.GetFileNameWithoutExtension(file), Day(now)) > 0;
+
+    private List<string> DayFiles() => Directory.GetFiles(options.HistoryDir, "*.csv")
+        .Where(f => Path.GetFileNameWithoutExtension(f) is { Length: 8 } name && name.All(char.IsAsciiDigit))
+        .Order(StringComparer.Ordinal)
+        .ToList();
+
+    private static string Day(long time) =>
+        DateTimeOffset.FromUnixTimeSeconds(time).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+
+    public static string Format(SystemSample s) => string.Create(CultureInfo.InvariantCulture,
+        $"{s.Time},{s.Seconds:0.##},{s.CpuPercent:0.#},{s.MemoryUsed},{s.MemoryTotal},{s.DiskUsed},{s.DiskTotal},{s.ReceivedBytes},{s.SentBytes}");
+
+    /// <summary>False for a line that was cut off, e.g. by a power loss.</summary>
+    public static bool TryParseLine(string line, out SystemSample sample)
+    {
+        sample = default;
+        var parts = line.Split(',');
+        if (parts.Length != 9) return false;
+
+        var numbers = new double?[9];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (parts[i].Length == 0 && (i is 2 or 5 or 6 or 7 or 8)) continue;
+            if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) return false;
+            numbers[i] = number;
+        }
+        sample = new SystemSample((long)numbers[0]!, numbers[1]!.Value, numbers[2], (long)numbers[3]!, (long)numbers[4]!,
+            (long?)numbers[5], (long?)numbers[6], (long?)numbers[7], (long?)numbers[8]);
+        return true;
+    }
+}

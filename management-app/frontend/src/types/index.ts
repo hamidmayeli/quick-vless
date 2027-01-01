@@ -73,3 +73,46 @@ export interface ConfigResponse {
   id: string
   url: string
 }
+
+/** Host resources at one moment. CPU and network cover the `seconds` before it. */
+export interface SystemSample {
+  time: number
+  seconds: number
+  cpu_percent: number | null
+  memory_used: number
+  memory_total: number
+  disk_used: number | null
+  disk_total: number | null
+  received_bytes: number | null
+  sent_bytes: number | null
+}
+
+/** One chart point. Values are null where nothing was sampled. Network is in bytes per second. */
+export interface SystemPoint {
+  time: number
+  cpu_avg: number | null
+  cpu_max: number | null
+  memory_avg: number | null
+  memory_max: number | null
+  disk_used: number | null
+  received_avg: number | null
+  received_max: number | null
+  sent_avg: number | null
+  sent_max: number | null
+}
+
+/** `expires_at` is null when the certificate could not be read. */
+export interface SystemCertificate { expires_at: string | null }
+
+export interface SystemInfo {
+  range: string
+  bucket_seconds: number
+  ranges: string[]
+  current: SystemSample | null
+  host: { uptime_seconds: number; cores: number; load: number } | null
+  xray: { running: boolean; profile: string | null; certificate: SystemCertificate | null }
+  network_available: boolean
+  received_total: number
+  sent_total: number
+  points: SystemPoint[]
+}

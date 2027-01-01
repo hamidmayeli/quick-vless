@@ -1,4 +1,4 @@
-import type { Admin, AdminRole, AuthTokens, Session, User, UsageRecord, XrayProfilesState } from '@/types'
+import type { Admin, AdminRole, AuthTokens, Session, SystemInfo, User, UsageRecord, XrayProfilesState } from '@/types'
 
 const BASE = '/api/v1'
 
@@ -183,6 +183,10 @@ export const backupApi = {
 
   import: (file: File): Promise<ImportSummary> =>
     request('/backup', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file }),
+}
+
+export const systemApi = {
+  get: (range: string) => request<SystemInfo>(`/system?range=${encodeURIComponent(range)}`, { signal: AbortSignal.timeout(30_000) }),
 }
 
 export const usageApi = {

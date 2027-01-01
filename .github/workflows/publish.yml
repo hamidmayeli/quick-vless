@@ -67,6 +67,7 @@ jobs:
             -p 8080:8080 \
             -v /tmp/fake-xray/xray:/usr/local/bin/xray \
             -v /tmp/easy-xray-ci:/tmp/easy-xray-ci \
+            -v /proc/1/net:/host/net:ro \
             -v "$GITHUB_WORKSPACE/management-app/e2e/fixtures/xray-profiles:/etc/xray/profiles:ro" \
             -e ASPNETCORE_HTTP_PORTS=8080 \
             -e ASPNETCORE_ENVIRONMENT=Production \
@@ -76,6 +77,7 @@ jobs:
             -e Storage__AdminsPath=/tmp/easy-xray-ci/admins.json \
             -e Storage__UsageHistoryDir=/tmp/easy-xray-ci/usage_history \
             -e Storage__SettingsPath=/tmp/easy-xray-ci/settings.json \
+            -e Storage__SystemHistoryDir=/tmp/easy-xray-ci/system_history \
             -e Xray__BinaryPath=/usr/local/bin/xray \
             -e Xray__ProfilesDir=/etc/xray/profiles \
             -e Xray__RuntimeDir=/tmp/easy-xray-ci/xray-runtime \
