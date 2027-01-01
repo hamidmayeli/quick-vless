@@ -245,9 +245,24 @@ test.describe('User management', () => {
     })
     await page.reload()
 
-    page.on('dialog', (d) => d.accept())
-    await page.getByRole('button', { name: /delete/i }).first().click()
+    const deleteButton = page.getByRole('button', { name: 'Delete' })
+    const dialog = page.getByRole('alertdialog', { name: 'Delete ToDelete?' })
+    const cell = page.getByRole('cell', { name: 'ToDelete' })
 
-    await expect(page.locator('text=ToDelete')).not.toBeVisible()
+    // Cancel is focused first, so a stray Enter deletes nothing.
+    await deleteButton.click()
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect(deleteButton).toBeFocused()
+
+    await deleteButton.click()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(cell).toBeVisible()
+
+    await deleteButton.click()
+    await dialog.getByRole('button', { name: 'Delete' }).click()
+    await expect(cell).toHaveCount(0)
   })
 })

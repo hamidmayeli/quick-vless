@@ -116,10 +116,12 @@ test.describe('Admin management', () => {
     const { id } = await createUser(request, adminToken, userName)
     await openAs(page, SUPER_ADMIN, '/admins')
 
-    page.on('dialog', (dialog) => dialog.accept())
     const row = page.getByRole('row', { name: new RegExp(credentials.username) })
     await expect(row.locator('td[data-label="Users"]')).toHaveText('1')
     await row.getByRole('button', { name: /delete/i }).click()
+    const dialog = page.getByRole('alertdialog', { name: `Delete admin ${credentials.username}?` })
+    await expect(dialog).toContainText('Their 1 user will be reassigned to you.')
+    await dialog.getByRole('button', { name: 'Delete' }).click()
 
     await expect(row).toHaveCount(0)
     const login = await request.post('/api/v1/auth/login', { data: credentials })

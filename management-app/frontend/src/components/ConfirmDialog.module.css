@@ -1,0 +1,31 @@
+/* The browser's defaults for <dialog> that the shared modal styles don't cover. */
+.dialog {
+  margin: auto;
+  padding: 0;
+  color: var(--text);
+}
+
+.dialog::backdrop {
+  background: var(--surface-overlay);
+  backdrop-filter: blur(6px);
+}
+
+/* The header doesn't scroll, so a very long name would push the buttons off a short screen. */
+.title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.message {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+@media (max-width: 640px) {
+  .dialog { margin-bottom: 0; }
+}

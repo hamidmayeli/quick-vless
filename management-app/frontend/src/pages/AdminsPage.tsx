@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { useConfirm } from '@/hooks/useConfirm'
 import { useAdmins } from '@/hooks/useAdmins'
 import { ApiError } from '@/services/api'
 import type { Admin } from '@/types'
@@ -22,6 +23,7 @@ function initials(name: string) {
 
 export function AdminsPage() {
   const { admins, loading, error, create, remove } = useAdmins()
+  const confirm = useConfirm()
   const [creating, setCreating] = useState(false)
   const [username, setUsername] = useState('')
   const [saving, setSaving] = useState(false)
@@ -64,7 +66,13 @@ export function AdminsPage() {
     const reassign = admin.user_count > 0
       ? ` Their ${admin.user_count === 1 ? '1 user' : `${admin.user_count} users`} will be reassigned to you.`
       : ''
-    if (!confirm(`Delete admin ${admin.username}?${reassign}`)) return
+    const confirmed = await confirm({
+      title: `Delete admin ${admin.username}?`,
+      message: `They can no longer sign in.${reassign}`,
+      confirmLabel: 'Delete',
+      danger: true,
+    })
+    if (!confirmed) return
     await remove(admin.username)
   }
 

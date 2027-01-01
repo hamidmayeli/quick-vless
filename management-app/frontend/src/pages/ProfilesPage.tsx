@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useConfirm } from '@/hooks/useConfirm'
 import { useXrayProfiles } from '@/hooks/useXrayProfiles'
 import { ApiError } from '@/services/api'
 import type { XrayProfile } from '@/types'
@@ -20,6 +21,7 @@ function describeError(e: unknown): string {
 
 export function ProfilesPage() {
   const { state, loading, error, activate, reapply } = useXrayProfiles()
+  const confirm = useConfirm()
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -39,7 +41,7 @@ export function ProfilesPage() {
   }
 
   async function handleActivate(profile: XrayProfile) {
-    if (!confirm(`Activate ${profile.name}?\n\n${SWITCH_WARNING}`)) return
+    if (!await confirm({ title: `Activate ${profile.name}?`, message: SWITCH_WARNING, confirmLabel: 'Activate' })) return
     await run(profile.name, () => activate(profile.name),
       `${profile.name} is now active. Users must refresh their config URL to get the new link.`)
   }

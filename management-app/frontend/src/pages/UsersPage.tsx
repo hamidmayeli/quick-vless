@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useUsers } from '@/hooks/useUsers'
+import { useConfirm } from '@/hooks/useConfirm'
 import { useUsage } from '@/hooks/useUsage'
 import type { User } from '@/types'
 import { formatQuota, parseQuota } from '@/services/quota'
@@ -85,6 +86,7 @@ interface UsersPageProps {
 
 export function UsersPage({ showOwner }: UsersPageProps) {
   const { users, loading, error, create, update, remove, toggle } = useUsers()
+  const confirm = useConfirm()
   const { summaries, loaded: usageLoaded } = useUsage(users)
   const [editing, setEditing] = useState<User | null>(null)
   const [creating, setCreating] = useState(false)
@@ -200,9 +202,15 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     }
   }
 
-  async function handleDelete(id: string) {
-    if (!confirm('Delete this user?')) return
-    await remove(id)
+  async function handleDelete(user: User) {
+    const confirmed = await confirm({
+      title: `Delete ${user.name}?`,
+      message: "They lose access, and this can't be undone.",
+      confirmLabel: 'Delete',
+      danger: true,
+    })
+    if (!confirmed) return
+    await remove(user.id)
   }
 
   // Keep the list on screen while a mutation reloads it; only block on the first load.
@@ -473,7 +481,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
                               <button
                                 type="button"
                                 className={`${ui.iconBtn} ${ui.iconBtnDanger}`}
-                                onClick={() => void handleDelete(u.id)}
+                                onClick={() => void handleDelete(u)}
                                 aria-label="Delete"
                                 title="Delete"
                               >
