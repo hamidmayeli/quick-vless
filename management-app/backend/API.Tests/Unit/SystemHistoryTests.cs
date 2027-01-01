@@ -21,6 +21,8 @@ public sealed class SystemHistoryTests : IDisposable
     private static SystemSample Sample(long time, double? cpu = 12.5, long? net = 100) =>
         new(time, 15, cpu, 1, 2, 3, 4, net, net);
 
+    private static List<SystemSample> All(SystemHistory history) => history.Between(0, long.MaxValue);
+
     private string[] Files() => Directory.GetFiles(_dir).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).ToArray();
 
     [Fact]
@@ -32,23 +34,72 @@ public sealed class SystemHistoryTests : IDisposable
 
         Assert.Equal(["20260909.csv", "20260910.csv"], Files());
         var restarted = Create();
-        restarted.Load(Midnight + 60);
-        Assert.Equal(samples, restarted.Since(0));
+        restarted.Load();
+        Assert.Equal(samples, All(restarted));
         // "Current" means measured now, not before the restart.
         Assert.Null(restarted.Latest);
     }
 
     [Fact]
-    public void OldSamplesAndFilesAreRemoved_OtherFilesAreNot()
+    public void OldFilesAreRemoved_OtherFilesAreNot()
     {
         var history = Create(days: 2);
-        history.Add(Sample(Midnight - 3 * Day));
+        for (var day = 4; day >= 0; day--) history.Add(Sample(Midnight - day * Day));
         File.WriteAllText(Path.Combine(_dir, "notes.csv"), "mine");
+        history.Add(Sample(Midnight + Day));
+
+        // Two days of history touch three calendar days.
+        Assert.Equal(["20260909.csv", "20260910.csv", "20260911.csv", "notes.csv"], Files());
+    }
+
+    [Fact]
+    public void Memory_IsLimited()
+    {
+        var history = Create(days: 1);
+        for (var i = 0; i < 12_000; i++) history.Add(Sample(Midnight + i % 5_760 * 15));
+        Assert.Equal(2 * 5_760, All(history).Count);
+    }
+
+    [Fact]
+    public void AClockThatJumps_DoesNotCostTheHistory()
+    {
+        var history = Create(days: 2);
         history.Add(Sample(Midnight - Day));
         history.Add(Sample(Midnight));
+        history.Add(Sample(Midnight + 30 * Day));
+        history.Add(Sample(Midnight + 15));
 
-        Assert.Equal([Midnight - Day, Midnight], history.Since(0).Select(s => s.Time));
-        Assert.Equal(["20260909.csv", "20260910.csv", "notes.csv"], Files());
+        Assert.Equal([Midnight - Day, Midnight, Midnight + 15], history.Between(0, Midnight + 15).Select(s => s.Time));
+        var restarted = Create(days: 2);
+        restarted.Load();
+        Assert.Equal(3, restarted.Between(0, Midnight + 15).Count);
+    }
+
+    [Fact]
+    public void WhenWritingFails_OldFilesAreStillRemovedAndTheSampleIsKept()
+    {
+        var history = Create(days: 1);
+        history.Add(Sample(Midnight - 2 * Day));
+        history.Add(Sample(Midnight - Day));
+        // A folder in the place of the next file makes the write fail.
+        Directory.CreateDirectory(Path.Combine(_dir, "20260910.csv"));
+
+        Assert.ThrowsAny<Exception>(() => history.Add(Sample(Midnight)));
+        Assert.Equal(["20260909.csv"], Files());
+        Assert.Equal(3, All(history).Count);
+    }
+
+    [Fact]
+    public void Add_RecreatesADeletedFolder()
+    {
+        var history = Create();
+        history.Add(Sample(Midnight));
+        Directory.Delete(_dir, recursive: true);
+        history.Add(Sample(Midnight + 15) with { DiskUsed = null, DiskTotal = null });
+
+        var restarted = Create();
+        restarted.Load();
+        Assert.Null(Assert.Single(All(restarted)).DiskUsed);
     }
 
     [Fact]
@@ -59,8 +110,8 @@ public sealed class SystemHistoryTests : IDisposable
             ["", "1788998400,15,1", "x,15,1,1,1,1,1,1,1", "1788998415,,1,1,1,1,1,1,1", SystemHistory.Format(Sample(Midnight + 30))]);
 
         var history = Create();
-        history.Load(Midnight + 60);
-        Assert.Equal([Midnight + 30], history.Since(0).Select(s => s.Time));
+        history.Load();
+        Assert.Equal([Midnight + 30], All(history).Select(s => s.Time));
     }
 
     [Fact]

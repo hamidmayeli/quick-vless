@@ -56,6 +56,8 @@ function describeCertificate({ expires_at }: SystemCertificate, now: number) {
   }
 }
 
+const ENABLE_NETWORK = <>Run the installer with <code className={styles.command}>--upgrade</code> to enable this</>
+
 function MeterTile({ label, icon, value, percent, meta }: { label: string; icon: IconName; value: string; percent: number; meta: string }) {
   const full = percent >= ALMOST_FULL
   return (
@@ -105,6 +107,8 @@ export function SystemPage() {
     ? { received: current.received_bytes / current.seconds, sent: current.sent_bytes / current.seconds }
     : null
 
+  const hasNetworkHistory = points.some((point) => point.received_avg !== null)
+
   return (
     <div className={ui.page}>
       {/* First, so keyboard users reach it before the charts it skips. */}
@@ -127,8 +131,10 @@ export function SystemPage() {
             )}
             <MeterTile label="Memory" icon="layers" value={formatBytes(current.memory_used)}
               percent={(100 * current.memory_used) / current.memory_total} meta={`of ${formatBytes(current.memory_total)}`} />
-            <MeterTile label="Disk" icon="archive" value={formatBytes(current.disk_used)}
-              percent={(100 * current.disk_used) / current.disk_total} meta={`of ${formatBytes(current.disk_total)}`} />
+            {current.disk_used !== null && current.disk_total !== null && (
+              <MeterTile label="Disk" icon="archive" value={formatBytes(current.disk_used)}
+                percent={(100 * current.disk_used) / current.disk_total} meta={`of ${formatBytes(current.disk_total)}`} />
+            )}
           </>
         )}
         <div className={ui.stat} role="group" aria-label="Network">
@@ -142,7 +148,7 @@ export function SystemPage() {
             <>
               <span className={ui.statValue}>—</span>
               <span className={ui.statMeta}>
-                {info.network_available ? 'No reading yet' : 'Run the installer with --upgrade to enable this'}
+                {info.network_available ? 'No reading yet' : ENABLE_NETWORK}
               </span>
             </>
           )}
@@ -185,14 +191,17 @@ export function SystemPage() {
           { key: 'memory_avg', name: 'Average', color: 'var(--series-1)', filled: true },
           ...(hasPeaks ? [{ key: 'memory_max', name: 'Peak', color: 'var(--series-1)', peak: true } as const] : []),
         ]} />
-        <SystemChart {...chartProps} id={SECTIONS.disk.id} title="Disk usage" subtitle="The disk easy-xray is installed on" max={current?.disk_total} format={formatBytes} formatAxis={formatAxisGb} series={[
+        <SystemChart {...chartProps} id={SECTIONS.disk.id} title="Disk usage" subtitle="The disk easy-xray is installed on" max={current?.disk_total ?? undefined} format={formatBytes} formatAxis={formatAxisGb} series={[
           { key: 'disk_used', name: 'Used', color: 'var(--series-1)', filled: true },
         ]} />
         <SystemChart
           {...chartProps}
           id={SECTIONS.network.id}
           title="Network speed"
-          subtitle={`Total: ↓ ${formatBytes(info.received_total)} · ↑ ${formatBytes(info.sent_total)}`}
+          subtitle={hasNetworkHistory
+            ? `Total: ↓ ${formatBytes(info.received_total)} · ↑ ${formatBytes(info.sent_total)}`
+            : 'Download and upload'}
+          emptyText={info.network_available ? undefined : ENABLE_NETWORK}
           format={formatSpeed}
           series={[
             { key: 'received_avg', name: 'Download', color: 'var(--series-1)' },
@@ -201,10 +210,12 @@ export function SystemPage() {
             ...(hasPeaks ? [{ key: 'sent_max', name: 'Upload peak', color: 'var(--series-2)', peak: true } as const] : []),
           ]}
         >
-          <p className={styles.note}>
-            VPN traffic passes through the server twice: in from one side and out to the other. Download and upload
-            are therefore similar, and together about double the Usage page.
-          </p>
+          {hasNetworkHistory && (
+            <p className={styles.note}>
+              VPN traffic passes through the server twice: in from one side and out to the other. Download and upload
+              are therefore similar, and together about double the Usage page.
+            </p>
+          )}
         </SystemChart>
       </div>
     </div>

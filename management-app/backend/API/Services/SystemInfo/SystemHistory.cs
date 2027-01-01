@@ -2,9 +2,14 @@ using System.Globalization;
 
 namespace API.Services.SystemInfo;
 
-/// <summary>Recent samples, in memory and in one CSV file per day so they survive a restart.</summary>
+/// <summary>
+/// Recent samples, in memory and in one CSV file per day so they survive a restart. Old ones are removed
+/// by number, not by age, so that a wrong clock can't make the whole history look old.
+/// </summary>
 public sealed class SystemHistory(SystemInfoOptions options)
 {
+    private const int SamplesPerDay = 86_400 / SystemInfoOptions.SampleSeconds;
+
     private readonly Lock _lock = new();
     private readonly Queue<SystemSample> _samples = new();
     private SystemSample? _latest;
@@ -14,53 +19,54 @@ public sealed class SystemHistory(SystemInfoOptions options)
         get { lock (_lock) return _latest; }
     }
 
-    public void Load(long now)
+    public void Load()
     {
         Directory.CreateDirectory(options.HistoryDir);
-        DeleteOldFiles(now);
-        var oldest = Oldest(now);
+        DeleteOldFiles(DayFiles());
         lock (_lock)
         {
-            foreach (var file in Directory.GetFiles(options.HistoryDir, "*.csv").Order(StringComparer.Ordinal))
+            foreach (var file in DayFiles())
                 foreach (var line in File.ReadLines(file))
-                    if (TryParseLine(line, out var sample) && sample.Time > oldest && sample.Time <= now)
-                        _samples.Enqueue(sample);
+                    if (TryParseLine(line, out var sample)) Enqueue(sample);
         }
     }
 
     /// <summary>Kept in memory even if writing the file fails, e.g. because the disk is full.</summary>
     public void Add(SystemSample sample)
     {
-        bool newDay;
         lock (_lock)
         {
-            newDay = _latest is { } latest && Day(latest.Time) != Day(sample.Time);
             _latest = sample;
-            _samples.Enqueue(sample);
-            while (_samples.TryPeek(out var first) && first.Time <= Oldest(sample.Time)) _samples.Dequeue();
+            Enqueue(sample);
         }
         Directory.CreateDirectory(options.HistoryDir);
-        File.AppendAllText(Path.Combine(options.HistoryDir, $"{Day(sample.Time)}.csv"), Format(sample) + "\n");
-        if (newDay) DeleteOldFiles(sample.Time);
+        var file = Path.Combine(options.HistoryDir, $"{Day(sample.Time)}.csv");
+        // Before writing: on a full disk, this is what makes room again.
+        if (!File.Exists(file)) DeleteOldFiles([.. DayFiles(), file]);
+        File.AppendAllText(file, Format(sample) + "\n");
     }
 
-    public List<SystemSample> Since(long from)
+    public List<SystemSample> Between(long from, long to)
     {
-        lock (_lock) return _samples.Where(s => s.Time >= from).ToList();
+        lock (_lock) return _samples.Where(s => s.Time >= from && s.Time <= to).ToList();
     }
 
-    private long Oldest(long now) => now - options.HistoryDays * 86_400L;
-
-    private void DeleteOldFiles(long now)
+    // The history starts and ends partway through a day, so it takes one day more than it covers.
+    private void Enqueue(SystemSample sample)
     {
-        var oldest = Day(Oldest(now));
-        foreach (var file in Directory.GetFiles(options.HistoryDir, "*.csv"))
-        {
-            var name = Path.GetFileNameWithoutExtension(file);
-            if (name.Length == 8 && name.All(char.IsAsciiDigit) && string.CompareOrdinal(name, oldest) < 0)
-                File.Delete(file);
-        }
+        _samples.Enqueue(sample);
+        while (_samples.Count > (options.HistoryDays + 1) * SamplesPerDay) _samples.Dequeue();
     }
+
+    private void DeleteOldFiles(List<string> files)
+    {
+        foreach (var file in files.Order(StringComparer.Ordinal).SkipLast(options.HistoryDays + 1)) File.Delete(file);
+    }
+
+    private List<string> DayFiles() => Directory.GetFiles(options.HistoryDir, "*.csv")
+        .Where(f => Path.GetFileNameWithoutExtension(f) is { Length: 8 } name && name.All(char.IsAsciiDigit))
+        .Order(StringComparer.Ordinal)
+        .ToList();
 
     private static string Day(long time) =>
         DateTimeOffset.FromUnixTimeSeconds(time).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
@@ -78,12 +84,12 @@ public sealed class SystemHistory(SystemInfoOptions options)
         var numbers = new double?[9];
         for (var i = 0; i < parts.Length; i++)
         {
-            if (parts[i].Length == 0 && (i is 2 or 7 or 8)) continue;
+            if (parts[i].Length == 0 && (i is 2 or 5 or 6 or 7 or 8)) continue;
             if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) return false;
             numbers[i] = number;
         }
         sample = new SystemSample((long)numbers[0]!, numbers[1]!.Value, numbers[2], (long)numbers[3]!, (long)numbers[4]!,
-            (long)numbers[5]!, (long)numbers[6]!, (long?)numbers[7], (long?)numbers[8]);
+            (long?)numbers[5], (long?)numbers[6], (long?)numbers[7], (long?)numbers[8]);
         return true;
     }
 }

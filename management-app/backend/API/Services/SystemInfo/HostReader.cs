@@ -16,7 +16,7 @@ public sealed partial class HostReader(SystemInfoOptions options)
     private long _readAt;
 
     // Loopback, and interfaces whose traffic also passes through a real one: counting both would count it twice.
-    [GeneratedRegex(@"^(lo$|veth|docker|br-|br\d|vmbr|virbr|lxc|lxd|tun|tap|wg|ppp|bond|team|dummy|ifb|cni|flannel|cali|tailscale|sit|ip6tnl|gre)|\.")]
+    [GeneratedRegex(@"^(lo$|veth|docker|podman|br-|br\d|bridge|vmbr|virbr|lxc|lxd|incus|vlan|tun|tap|wg|awg|warp|cloudflarewarp|nordlynx|zt|ppp|bond|team|dummy|ifb|cni|flannel|cali|tailscale|sit|ip6tnl|gre)|\.", RegexOptions.IgnoreCase)]
     private static partial Regex VirtualInterface();
 
     public bool NetworkAvailable => File.Exists(options.NetDevPath);
@@ -30,9 +30,7 @@ public sealed partial class HostReader(SystemInfoOptions options)
         var (memoryUsed, memoryTotal) = ParseMemory(File.ReadAllText(Proc("meminfo")));
         var cpu = ParseCpu(File.ReadAllText(Proc("stat")));
         var net = NetworkAvailable ? ParseNetwork(File.ReadAllText(options.NetDevPath)) : null;
-        var disk = new DriveInfo(options.HistoryDir);
-        var diskTotal = disk.TotalSize;
-        var diskUsed = diskTotal - disk.TotalFreeSpace;
+        var (diskUsed, diskTotal) = ReadDisk();
 
         var now = Stopwatch.GetTimestamp();
         var seconds = _cpu is null ? 0 : Stopwatch.GetElapsedTime(_readAt, now).TotalSeconds;
@@ -42,6 +40,21 @@ public sealed partial class HostReader(SystemInfoOptions options)
 
         return new SystemSample(time, seconds, percent, memoryUsed, memoryTotal, diskUsed, diskTotal,
             traffic?.Received, traffic?.Sent);
+    }
+
+    /// <summary>Null when the folder is missing, which must not cost the other readings.</summary>
+    private (long? Used, long? Total) ReadDisk()
+    {
+        try
+        {
+            var disk = new DriveInfo(options.HistoryDir);
+            var total = disk.TotalSize;
+            return (total - disk.TotalFreeSpace, total);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (null, null);
+        }
     }
 
     public HostStatus ReadStatus()
@@ -96,6 +109,10 @@ public sealed partial class HostReader(SystemInfoOptions options)
             counters[name] = new NetCounters(
                 long.Parse(values[0], CultureInfo.InvariantCulture), long.Parse(values[8], CultureInfo.InvariantCulture));
         }
+        // Azure's fast path: enP… carries part of the traffic that eth0 already counts.
+        if (counters.ContainsKey("eth0"))
+            foreach (var name in counters.Keys.Where(n => n.StartsWith("enP", StringComparison.Ordinal)).ToList())
+                counters.Remove(name);
         return counters;
     }
 

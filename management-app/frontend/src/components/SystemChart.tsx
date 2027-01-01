@@ -25,10 +25,11 @@ interface SystemChartProps {
   formatAxis?: (value: number) => string
   formatTime: (time: number) => string
   formatTooltipTime: (time: number) => string
+  emptyText?: ReactNode
   children?: ReactNode
 }
 
-export function SystemChart({ id, title, subtitle, points, series, max, format, formatAxis = format, formatTime, formatTooltipTime, children }: SystemChartProps) {
+export function SystemChart({ id, title, subtitle, points, series, max, format, formatAxis = format, formatTime, formatTooltipTime, emptyText = 'No readings in this period', children }: SystemChartProps) {
   const hasData = points.some((point) => series.some(({ key }) => point[key] !== null))
 
   // A reading with gaps on both sides has no line to draw, so it gets a dot.
@@ -50,7 +51,7 @@ export function SystemChart({ id, title, subtitle, points, series, max, format, 
           <p className={ui.cardSubtitle}>{subtitle}</p>
         </div>
       </div>
-      {!hasData ? <p className={styles.empty}>No readings in this period</p> : (
+      {!hasData ? <p className={styles.empty}>{emptyText}</p> : (
         <ResponsiveContainer width="100%" height={220}>
           <ComposedChart data={points} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
             <CartesianGrid strokeDasharray="3 4" stroke="var(--border)" vertical={false} />

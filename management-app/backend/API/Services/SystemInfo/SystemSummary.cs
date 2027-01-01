@@ -67,17 +67,21 @@ public static class SystemSummary
         // Weighted by duration: the first sample after a start covers only a second.
         var cpu = bucket.Where(s => s.CpuPercent is not null && s.Seconds > 0).ToList();
         var net = bucket.Where(s => s.ReceivedBytes is not null && s.SentBytes is not null && s.Seconds > 0).ToList();
+        // Too short samples count in the averages, but not as peaks.
+        static bool IsLongEnough(SystemSample s) => s.Seconds >= SystemInfoOptions.MinSampleSeconds;
+        var cpuPeaks = cpu.Any(IsLongEnough) ? cpu.Where(IsLongEnough) : cpu;
+        var netPeaks = net.Any(IsLongEnough) ? net.Where(IsLongEnough).ToList() : net;
         var netSeconds = net.Sum(s => s.Seconds);
         return new SystemPoint(
             time,
             cpu.Count == 0 ? null : Math.Round(cpu.Sum(s => s.CpuPercent!.Value * s.Seconds) / cpu.Sum(s => s.Seconds), 1),
-            cpu.Max(s => s.CpuPercent),
+            cpuPeaks.Max(s => s.CpuPercent),
             (long)bucket.Average(s => (double)s.MemoryUsed),
             bucket.Max(s => s.MemoryUsed),
             bucket.Max(s => s.DiskUsed),
             net.Count == 0 ? null : Math.Round(net.Sum(s => s.ReceivedBytes!.Value) / netSeconds),
-            net.Max(s => (double?)Math.Round(s.ReceivedBytes!.Value / s.Seconds)),
+            netPeaks.Max(s => (double?)Math.Round(s.ReceivedBytes!.Value / s.Seconds)),
             net.Count == 0 ? null : Math.Round(net.Sum(s => s.SentBytes!.Value) / netSeconds),
-            net.Max(s => (double?)Math.Round(s.SentBytes!.Value / s.Seconds)));
+            netPeaks.Max(s => (double?)Math.Round(s.SentBytes!.Value / s.Seconds)));
     }
 }

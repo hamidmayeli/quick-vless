@@ -186,7 +186,7 @@ export const backupApi = {
 }
 
 export const systemApi = {
-  get: (range: string) => request<SystemInfo>(`/system?range=${encodeURIComponent(range)}`),
+  get: (range: string) => request<SystemInfo>(`/system?range=${encodeURIComponent(range)}`, { signal: AbortSignal.timeout(60_000) }),
 }
 
 export const usageApi = {

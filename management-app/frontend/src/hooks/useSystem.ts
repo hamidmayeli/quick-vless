@@ -10,8 +10,12 @@ export function useSystem(range: string) {
   const [info, setInfo] = useState<SystemInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
   const lastRequest = useRef(0)
+  const loadingRange = useRef<string | null>(null)
 
   const load = useCallback(async () => {
+    // On a slow connection, wait for the answer instead of asking again.
+    if (loadingRange.current === range) return
+    loadingRange.current = range
     const request = ++lastRequest.current
     try {
       const result = await systemApi.get(range)
@@ -21,6 +25,8 @@ export function useSystem(range: string) {
       setError(null)
     } catch (e) {
       if (request === lastRequest.current) setError(e instanceof Error ? e.message : 'Failed to load system information')
+    } finally {
+      if (request === lastRequest.current) loadingRange.current = null
     }
   }, [range])
 

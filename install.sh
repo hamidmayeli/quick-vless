@@ -295,9 +295,9 @@ load_env_if_present() {
   [[ -z "$PARAM_VLESS_ENC_PUBLIC_KEY"  ]] && PARAM_VLESS_ENC_PUBLIC_KEY="$(_env_val XRAY_VLESS_ENC_PUBLIC_KEY)"
   [[ -z "$PARAM_BRANCH"            ]] && PARAM_BRANCH="$(_env_val INSTALL_BRANCH)"
   [[ -z "$PARAM_IMAGE_TAG"         ]] && PARAM_IMAGE_TAG="$(_env_val APP_IMAGE_TAG)"
-  # SNI and fingerprint: only load if they haven't been overridden and the file has them
   SYSTEM_HISTORY_DAYS="$(_env_val SYSTEM_HISTORY_DAYS)"
 
+  # SNI and fingerprint: only load if they haven't been overridden and the file has them
   local _sni; _sni="$(_env_val XRAY_SNI)"
   local _fp;  _fp="$(_env_val XRAY_FINGERPRINT)"
   [[ -z "$_sni" ]] || PARAM_XRAY_SNI="$_sni"

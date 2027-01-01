@@ -59,11 +59,21 @@ test.describe('System page', () => {
       const body = await response.json()
       await route.fulfill({
         response,
-        json: { ...body, network_available: false, current: body.current && { ...body.current, received_bytes: null, sent_bytes: null } },
+        json: {
+          ...body,
+          network_available: false,
+          current: body.current && { ...body.current, received_bytes: null, sent_bytes: null },
+          received_total: 0,
+          sent_total: 0,
+          points: body.points.map((point: object) => ({ ...point, received_avg: null, received_max: null, sent_avg: null, sent_max: null })),
+        },
       })
     })
     await openAs(page, SUPER_ADMIN, '/system')
     await expect(page.getByRole('group', { name: 'Network' })).toContainText('--upgrade')
+    const chart = page.getByRole('region', { name: 'Network speed' })
+    await expect(chart).toContainText('--upgrade')
+    await expect(chart).not.toContainText('0 MB')
   })
 
   test('other admins have no System page', async ({ page, request }) => {

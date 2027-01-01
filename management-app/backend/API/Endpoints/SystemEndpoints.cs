@@ -27,7 +27,7 @@ public static class SystemEndpoints
                 return Results.BadRequest(new { error = $"range must be one of: {string.Join(", ", ranges.Select(r => r.Name))}." });
 
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var samples = history.Since(SystemSummary.Start(selected, now));
+            var samples = history.Between(SystemSummary.Start(selected, now), now);
 
             HostStatus? host = null;
             try

@@ -20,6 +20,8 @@
   text-align: center;
 }
 
+.command { white-space: nowrap; }
+
 .legendText { color: var(--text-muted); }
 
 .note {

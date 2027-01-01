@@ -46,7 +46,7 @@ public sealed class HostReaderTests : IDisposable
         Assert.Equal(700, second.SentBytes);
         Assert.Equal(500 * 1024, second.MemoryUsed);
         Assert.Equal(2000 * 1024, second.MemoryTotal);
-        Assert.InRange(second.DiskUsed, 1, second.DiskTotal);
+        Assert.InRange(second.DiskUsed!.Value, 1, second.DiskTotal!.Value);
     }
 
     [Fact]
@@ -68,9 +68,26 @@ public sealed class HostReaderTests : IDisposable
     {
         var counters = HostReader.ParseNetwork(NetDev(
             ("lo", 1, 1), ("eth0", 2, 2), ("ens3", 3, 3), ("enp1s0", 4, 4), ("venet0", 5, 5), ("docker0", 6, 6),
-            ("br-1a2b3c", 7, 7), ("veth12ab", 8, 8), ("wg0", 9, 9), ("tun0", 10, 10), ("eth0.100", 11, 11), ("bond0", 12, 12)));
+            ("br-1a2b3c", 7, 7), ("veth12ab", 8, 8), ("wg0", 9, 9), ("tun0", 10, 10), ("eth0.100", 11, 11), ("bond0", 12, 12),
+            ("CloudflareWARP", 13, 13), ("warp", 14, 14), ("awg0", 15, 15), ("nordlynx", 16, 16), ("podman0", 17, 17),
+            ("incusbr0", 18, 18), ("vlan100", 19, 19), ("bridge0", 20, 20), ("ztabc123", 21, 21), ("enP1s1", 22, 22)));
 
         Assert.Equal(["enp1s0", "ens3", "eth0", "venet0"], counters.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void ParseNetwork_KeepsPciDomainNames_WithoutAnEth0ThatIncludesThem() =>
+        Assert.Equal(["enP2p1s0"], HostReader.ParseNetwork(NetDev(("enP2p1s0", 1, 1))).Keys);
+
+    [Fact]
+    public void Read_WithoutTheHistoryFolder_LeavesOnlyTheDiskOut()
+    {
+        WriteHost("1 1 1 1 1 1 1 1 0 0", null);
+        var reader = new HostReader(new SystemInfoOptions { ProcDir = _dir, HistoryDir = Path.Combine(_dir, "missing") });
+        var sample = reader.Read(1);
+        Assert.Null(sample.DiskUsed);
+        Assert.Null(sample.DiskTotal);
+        Assert.Equal(2000 * 1024, sample.MemoryTotal);
     }
 
     [Fact]

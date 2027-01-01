@@ -60,6 +60,29 @@ public class SystemSummaryTests
     }
 
     [Fact]
+    public void VeryShortSamples_AreNotPeaks_UnlessThereIsNothingElse()
+    {
+        var range = Range("1h");
+        var start = SystemSummary.Start(range, Now);
+        var points = SystemSummary.Summarize(
+            [Sample(start, 100, received: 9000, seconds: 1), Sample(start + 15, 20, received: 150), Sample(start + 60, 70, received: 50, seconds: 1)],
+            range, Now);
+        Assert.Equal(20, points[0].CpuMax);
+        Assert.Equal(10, points[0].ReceivedMax);
+        Assert.Equal(70, points[1].CpuMax);
+        Assert.Equal(50, points[1].ReceivedMax);
+    }
+
+    [Theory]
+    [InlineData(60_000, 75_000)] // on time
+    [InlineData(60_020, 75_000)] // the usual small delay
+    [InlineData(59_999, 75_000)] // fired early: the sample for 60 was just taken
+    [InlineData(56_000, 75_000)] // started shortly before 60
+    [InlineData(50_000, 60_000)]
+    public void NextSample_IsOnTheQuarterMinute_AndNeverTooSoon(long now, long expected) =>
+        Assert.Equal(expected, SystemSamplerService.NextSample(now));
+
+    [Fact]
     public void UnmeasuredCpuAndNetwork_StayEmpty()
     {
         var range = Range("15m");

@@ -81,8 +81,8 @@ export interface SystemSample {
   cpu_percent: number | null
   memory_used: number
   memory_total: number
-  disk_used: number
-  disk_total: number
+  disk_used: number | null
+  disk_total: number | null
   received_bytes: number | null
   sent_bytes: number | null
 }

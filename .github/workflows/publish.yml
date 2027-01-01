@@ -67,7 +67,7 @@ jobs:
             -p 8080:8080 \
             -v /tmp/fake-xray/xray:/usr/local/bin/xray \
             -v /tmp/easy-xray-ci:/tmp/easy-xray-ci \
-            -v /proc/1/net/dev:/host/net_dev:ro \
+            -v /proc/1/net:/host/net:ro \
             -v "$GITHUB_WORKSPACE/management-app/e2e/fixtures/xray-profiles:/etc/xray/profiles:ro" \
             -e ASPNETCORE_HTTP_PORTS=8080 \
             -e ASPNETCORE_ENVIRONMENT=Production \

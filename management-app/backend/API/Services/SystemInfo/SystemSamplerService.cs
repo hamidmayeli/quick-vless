@@ -12,26 +12,31 @@ public sealed class SystemSamplerService(
     {
         // Loading a month of history takes a moment; don't hold up the start of the app.
         await Task.Yield();
-        Try(() => history.Load(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        Try(history.Load);
         Try(() => reader.Read(0));
 
         // An early first sample, so the page has something to show right after a start.
         await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
         Sample(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
-        long last = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
-            // On the clock's quarter minutes, so that every 15-second chart point gets exactly one sample.
-            const long step = SystemInfoOptions.SampleSeconds * 1000;
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var next = (now / step + 1) * step;
-            // The timer can fire slightly early.
-            if (next == last) next += step;
-            last = next;
+            var next = NextSample(now);
             await Task.Delay(TimeSpan.FromMilliseconds(next - now), stoppingToken);
             Sample(next / 1000);
         }
+    }
+
+    /// <summary>
+    /// On the clock's quarter minutes, so that every 15-second chart point gets exactly one sample. One that is
+    /// almost due is skipped: either the timer fired slightly early and it was just taken, or it would be too short.
+    /// </summary>
+    public static long NextSample(long now)
+    {
+        const long step = SystemInfoOptions.SampleSeconds * 1000;
+        var next = (now / step + 1) * step;
+        return next - now < SystemInfoOptions.MinSampleSeconds * 1000 ? next + step : next;
     }
 
     private void Sample(long time) => Try(() => history.Add(reader.Read(time)));
