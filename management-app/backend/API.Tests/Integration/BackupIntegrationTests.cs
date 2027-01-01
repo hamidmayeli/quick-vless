@@ -213,6 +213,21 @@ public sealed class BackupIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Import_FailsHalfway_StillDisconnectsRemovedUsers()
+    {
+        var removed = await CreateEnabledUserAsync("Current");
+        // A folder in the place of a usage file makes restoring the usage fail, after the users were replaced.
+        Directory.CreateDirectory(DataFile("usage_history/20260901.csv"));
+
+        var import = await Record.ExceptionAsync(async () => (await ImportAsync(_super, ValidZip())).EnsureSuccessStatusCode());
+
+        Assert.NotNull(import);
+        Assert.DoesNotContain("Current", await File.ReadAllTextAsync(DataFile("users.json")));
+        Assert.DoesNotContain(removed.Secret, _xray.Secrets);
+        Assert.DoesNotContain(removed.Secret, RuntimeConfig());
+    }
+
+    [Fact]
     public async Task ExportThenImport_RestoresTheExportedState()
     {
         var kept = await CreateEnabledUserAsync("Kept");

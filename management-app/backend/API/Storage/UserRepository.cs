@@ -17,11 +17,16 @@ public sealed class UserRepository(IConfiguration config)
         finally { _lock.Release(); }
     }
 
-    /// <summary>Replaces every user.</summary>
-    public async Task SaveAllAsync(List<User> users)
+    /// <summary>Replaces every user. Returns the previous ones.</summary>
+    public async Task<List<User>> ReplaceAllAsync(List<User> users)
     {
         await _lock.WaitAsync();
-        try { await WriteAllAsync(users); }
+        try
+        {
+            var previous = await ReadAllAsync();
+            await WriteAllAsync(users);
+            return previous;
+        }
         finally { _lock.Release(); }
     }
 

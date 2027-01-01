@@ -96,8 +96,9 @@ public sealed partial class BackupService(
             var usageFiles = staging.GetFiles();
 
             // From here on the import finishes even if the browser disconnects.
-            var oldUsers = await users.GetAllAsync();
-            await users.SaveAllAsync(newUsers);
+            var oldUsers = await users.ReplaceAllAsync(newUsers);
+            // Right away: if a later step fails, removed users must still be disconnected.
+            var synced = await runtime.SyncAsync([.. oldUsers.Select(u => (u.Id, u.Secret))]);
             await admins.ReplaceAllAsync(newAdmins);
             ReplaceUsage(usageFiles);
             if (newSettings is not null)
@@ -108,7 +109,7 @@ public sealed partial class BackupService(
                     s.XrayActiveProfile = newSettings.XrayActiveProfile ?? s.XrayActiveProfile;
                 });
 
-            var warning = await RegenerateXrayConfigAsync(oldUsers);
+            var warning = await RegenerateXrayConfigAsync(synced);
             return new ImportResult(newUsers.Count, newAdmins.Count, usageFiles.Length, warning);
         }
         finally
@@ -118,9 +119,8 @@ public sealed partial class BackupService(
     }
 
     /// <summary>Applies the saved profile with the new users. Returns a warning when that failed, in which case Xray keeps its previous config.</summary>
-    private async Task<string?> RegenerateXrayConfigAsync(List<User> oldUsers)
+    private async Task<string?> RegenerateXrayConfigAsync(bool synced)
     {
-        var synced = await runtime.SyncAsync([.. oldUsers.Select(u => (u.Id, u.Secret))]);
         await runtime.InitializeAsync();
         return runtime.LastError ?? (synced ? null : "Xray did not accept every change to the users. The server tries again every few minutes.");
     }
