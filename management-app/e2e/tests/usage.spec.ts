@@ -34,4 +34,21 @@ test.describe('Usage page', () => {
     await openAs(page, SUPER_ADMIN, '/usage')
     await expect(page.locator('span').filter({ hasText: 'UsageTestUser' }).first()).toBeVisible()
   })
+
+  test('section drawer is hidden until opened and scrolls to the chosen chart', async ({ page }) => {
+    await page.setViewportSize({ width: 399, height: 855 })
+    await openAs(page, SUPER_ADMIN, '/usage')
+
+    const link = page.getByRole('link', { name: 'Usage by user', exact: true })
+    const heading = page.getByRole('heading', { name: 'Usage by user', exact: true })
+    await expect(page.getByRole('button', { name: 'Show page sections' })).toBeVisible()
+    await expect(link).toBeHidden()
+    await expect(heading).not.toBeInViewport()
+
+    await page.getByRole('button', { name: 'Show page sections' }).click()
+    await link.click()
+
+    await expect(heading).toBeInViewport()
+    await expect(link).toBeHidden()
+  })
 })

@@ -1,0 +1,80 @@
+.drawer {
+  --panel-width: 13rem;
+  position: fixed;
+  top: 50%;
+  right: 0;
+  /* Below the primary nav (30) and its menu backdrop (29). */
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  transform: translate(var(--panel-width), -50%);
+  transition: transform 0.25s var(--ease);
+  pointer-events: none;
+}
+
+.open { transform: translate(0, -50%); }
+
+.handle {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 4.5rem;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-right: 0;
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--accent);
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.handle:focus-visible { outline-offset: -2px; }
+
+.chevron { transition: transform 0.25s var(--ease); }
+.open .chevron { transform: rotate(180deg); }
+
+.panel {
+  width: var(--panel-width);
+  margin: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-right: 0;
+  border-radius: var(--radius) 0 0 var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  list-style: none;
+  pointer-events: auto;
+  /* Hidden, not just off-screen, so closed links can't be tabbed to. */
+  visibility: hidden;
+  transition: visibility 0.25s;
+}
+
+.open .panel { visibility: visible; }
+
+.link {
+  display: block;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-sm);
+  color: var(--text-soft);
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+
+.link:hover { background: var(--surface-raised); color: var(--text-strong); }
+
+@media (max-width: 640px) {
+  /* Sits above the floating tab bar, within thumb reach. */
+  .drawer {
+    top: auto;
+    bottom: calc(5.5rem + env(safe-area-inset-bottom));
+    align-items: flex-end;
+    transform: translateX(var(--panel-width));
+  }
+
+  .open { transform: none; }
+
+  /* The handle meets the panel at this corner. */
+  .panel { border-bottom-left-radius: 0; }
+}

@@ -7,6 +7,7 @@ import { UsageShareChart } from '@/components/UsageShareChart'
 import { AggregateUsageChart } from '@/components/AggregateUsageChart'
 import { UserUsageChart } from '@/components/UserUsageChart'
 import { WeeklyComparisonChart } from '@/components/WeeklyComparisonChart'
+import { SectionNav } from '@/components/SectionNav'
 import { Icon } from '@/components/Icon'
 import { formatDateTimeLocal, getTimeZone, TIMEZONE_OPTIONS, useTimeZone } from '@/settings/timezone'
 import { buildUserColors, filterRecordsByPeriod, formatBytes, type UsageGrouping, type UsagePeriod } from '@/components/usageData'
@@ -26,6 +27,16 @@ const GROUPING_OPTIONS: { value: UsageGrouping; label: string }[] = [
   { value: 'hourly', label: 'Hourly' },
   { value: 'daily', label: 'Daily' },
 ]
+
+const SECTIONS = {
+  overview: { id: 'usage-overview', label: 'Overview' },
+  allUsers: { id: 'usage-all-users', label: 'All users' },
+  share: { id: 'usage-share', label: 'Usage share by user' },
+  perUser: { id: 'usage-per-user', label: 'Data used per user' },
+  byUser: { id: 'usage-by-user', label: 'Usage by user' },
+  weekly: { id: 'usage-weekly', label: 'Weekly comparison' },
+}
+const SECTION_LIST = Object.values(SECTIONS)
 
 export function UsagePage() {
   const { users, loading: usersLoading } = useUsers()
@@ -80,7 +91,7 @@ export function UsagePage() {
 
   return (
     <div className={ui.page}>
-      <div className={ui.pageHeader}>
+      <div id={SECTIONS.overview.id} tabIndex={-1} className={`${ui.pageHeader} ${styles.sectionTop}`}>
         <div>
           <h2 className={ui.pageTitle}>Usage Report</h2>
           <p className={ui.pageSubtitle}>{periodLabel} · times shown in {timeZoneLabel}</p>
@@ -176,21 +187,32 @@ export function UsagePage() {
         </div>
       </div>
 
-      <AggregateUsageChart records={chartRecords} users={users} isSuperAdmin={isSuperAdmin} grouping={grouping} timeZone={timeZone} />
-      <div className={styles.reportGrid}>
-        <UsageShareChart summaries={summaries} colors={colors} />
-        <UsagePerUserChart summaries={summaries} records={chartRecords} />
+      <div id={SECTIONS.allUsers.id} tabIndex={-1} className={styles.section}>
+        <AggregateUsageChart records={chartRecords} users={users} isSuperAdmin={isSuperAdmin} grouping={grouping} timeZone={timeZone} />
       </div>
-      <UserUsageChart
-        records={chartRecords}
-        summaries={summaries}
-        colors={colors}
-        grouping={grouping}
-        timeZone={timeZone}
-        selectedUserIds={selectedUserIds}
-        onSelectedUserIdsChange={setSelectedUserIds}
-      />
-      <WeeklyComparisonChart records={records} anchor={anchor} timeZone={timeZone} />
+      <div className={styles.reportGrid}>
+        <div id={SECTIONS.share.id} tabIndex={-1} className={styles.section}>
+          <UsageShareChart summaries={summaries} colors={colors} />
+        </div>
+        <div id={SECTIONS.perUser.id} tabIndex={-1} className={styles.section}>
+          <UsagePerUserChart summaries={summaries} records={chartRecords} />
+        </div>
+      </div>
+      <div id={SECTIONS.byUser.id} tabIndex={-1} className={styles.section}>
+        <UserUsageChart
+          records={chartRecords}
+          summaries={summaries}
+          colors={colors}
+          grouping={grouping}
+          timeZone={timeZone}
+          selectedUserIds={selectedUserIds}
+          onSelectedUserIdsChange={setSelectedUserIds}
+        />
+      </div>
+      <div id={SECTIONS.weekly.id} tabIndex={-1} className={styles.section}>
+        <WeeklyComparisonChart records={records} anchor={anchor} timeZone={timeZone} />
+      </div>
+      <SectionNav items={SECTION_LIST} />
     </div>
   )
 }
