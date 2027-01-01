@@ -86,4 +86,33 @@ public sealed class UserRepositoryTests : IDisposable
 
         Assert.All(users, user => Assert.Equal("admin", user.CreatedBy));
     }
+
+    [Fact]
+    public async Task ConcurrentReadsDuringWrites_NeverFail()
+    {
+        var repo = CreateRepo();
+        await repo.AddAsync(UserCreatedBy("first", "root"));
+
+        var writes = Enumerable.Range(0, 20).Select(i => Task.Run(() => repo.AddAsync(UserCreatedBy($"user{i}", "root"))));
+        var reads = Enumerable.Range(0, 50).Select(_ => Task.Run(() => repo.GetByIdAsync("first")));
+        await Task.WhenAll(writes.Cast<Task>().Concat(reads));
+
+        Assert.Equal(21, (await repo.GetAllAsync()).Count);
+    }
+
+    [Fact]
+    public async Task Saving_ReplacesTheFile_InsteadOfWritingIntoIt()
+    {
+        var repo = CreateRepo();
+        await repo.AddAsync(UserCreatedBy("first", "root"));
+        var before = await File.ReadAllTextAsync(UsersPath);
+        // Stays on the old file when a new one takes its place. Writing into it would show here, and a crash
+        // while doing that would leave it cut off.
+        using var reader = new StreamReader(new FileStream(UsersPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+
+        await repo.AddAsync(UserCreatedBy("second", "root"));
+
+        Assert.Equal(before, await reader.ReadToEndAsync());
+        Assert.Equal(2, (await repo.GetAllAsync()).Count);
+    }
 }
