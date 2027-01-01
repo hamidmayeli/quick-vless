@@ -54,9 +54,9 @@ test.describe('Xray profiles', () => {
     expect(await (await request.get(`/api/v1/config/${id}`)).text()).toContain('type=tcp&security=reality')
 
     await openAs(page, SUPER_ADMIN, '/profiles')
-    page.on('dialog', (dialog) => dialog.accept())
     const ws = page.getByRole('region', { name: 'fixture-ws', exact: true })
     await ws.getByRole('button', { name: 'Activate' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Activate' }).click()
 
     await expect(page.getByText('fixture-ws is now active.')).toBeVisible()
     await expect(ws).toContainText('Active')

@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { useConfirm } from '@/hooks/useConfirm'
 import { ApiError, backupApi } from '@/services/api'
 import { Icon } from '@/components/Icon'
 import ui from '@/styles/ui.module.css'
@@ -22,6 +23,7 @@ function plural(count: number, noun: string) {
 
 export function BackupPage() {
   const fileInput = useRef<HTMLInputElement>(null)
+  const { confirm, confirmDialog } = useConfirm()
   const [busy, setBusy] = useState<'export' | 'import' | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -48,13 +50,22 @@ export function BackupPage() {
     const file = event.target.files?.[0]
     // Cleared so that choosing the same file again fires another change event.
     event.target.value = ''
-    if (!file || !confirm(`Import ${file.name}?\n\n${IMPORT_WARNING}`)) return
+    if (!file) return
+    const confirmed = await confirm({ title: `Import ${file.name}?`, message: IMPORT_WARNING, confirmLabel: 'Import', danger: true })
+    if (!confirmed) return
 
     setBusy('import')
     setError(null)
     try {
       const result = await backupApi.import(file)
-      alert(`Imported ${plural(result.users, 'user')}, ${plural(result.admins, 'admin')} and ${plural(result.usage_files, 'day')} of usage.${result.warning ? `\n\nXray did not accept the new config: ${result.warning}` : ''}`)
+      // Swaps the "Importing" overlay for the result; the page behind stays blocked until the reload.
+      setBusy(null)
+      await confirm({
+        title: 'Import finished',
+        message: `Imported ${plural(result.users, 'user')}, ${plural(result.admins, 'admin')} and ${plural(result.usage_files, 'day')} of usage.${result.warning ? `\n\nXray did not accept the new config: ${result.warning}` : ''}`,
+        confirmLabel: 'OK',
+        hideCancel: true,
+      })
       // A full load, so nothing from before the import is left. Goes to the login page if this admin isn't in the backup.
       window.location.href = '/users'
     } catch (e) {
@@ -65,6 +76,7 @@ export function BackupPage() {
 
   return (
     <div className={ui.page}>
+      {confirmDialog}
       <div className={ui.pageHeader}>
         <div>
           <h2 className={ui.pageTitle}>Backup</h2>

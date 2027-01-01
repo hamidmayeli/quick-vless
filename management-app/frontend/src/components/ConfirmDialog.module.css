@@ -1,0 +1,23 @@
+/* The browser's defaults for <dialog> that the shared modal styles don't cover. */
+.dialog {
+  margin: auto;
+  padding: 0;
+  color: var(--text);
+}
+
+.dialog::backdrop {
+  background: var(--surface-overlay);
+  backdrop-filter: blur(6px);
+}
+
+.message {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+@media (max-width: 640px) {
+  .dialog { margin-bottom: 0; }
+}
