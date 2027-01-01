@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { Icon, type IconName } from './Icon'
 import styles from './Notification.module.css'
 
@@ -10,6 +11,11 @@ const ICONS: Record<NotificationVariant, IconName> = {
   warning: 'alert',
   error: 'alertCircle',
 }
+
+// Shared by all notifications, so that they line up instead of covering each other.
+const stack = document.createElement('div')
+stack.className = styles.stack
+document.body.append(stack)
 
 interface NotificationProps {
   variant: NotificationVariant
@@ -27,7 +33,7 @@ export function Notification({ variant, message, title, action, onDismiss, durat
     return () => window.clearTimeout(timeout)
   }, [durationMs, onDismiss])
 
-  return (
+  return createPortal(
     <div
       className={`${styles.notification} ${styles[variant]}`}
       role={variant === 'warning' || variant === 'error' ? 'alert' : 'status'}
@@ -42,6 +48,7 @@ export function Notification({ variant, message, title, action, onDismiss, durat
       <button className={styles.dismiss} type="button" onClick={onDismiss} aria-label="Dismiss notification">
         <Icon name="x" size={16} />
       </button>
-    </div>
+    </div>,
+    stack,
   )
 }

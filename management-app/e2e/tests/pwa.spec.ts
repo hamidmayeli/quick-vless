@@ -133,4 +133,30 @@ test.describe('Update notification', () => {
     await page.waitForTimeout(1500)
     await expect(page.getByText('Update available')).toHaveCount(0)
   })
+
+  test('stays usable next to an error message', async ({ page }) => {
+    await firstVisit(page)
+    // The proxy only plays deployments, so the API is faked here.
+    const user = { id: '1', name: 'alice', quota: null, expiry: null, single_connection: false, enabled: false, created_by: 'admin' }
+    await page.route('**/api/v1/**', (route) => {
+      if (route.request().method() !== 'GET') return route.fulfill({ status: 500 })
+      const { pathname } = new URL(route.request().url())
+      return route.fulfill({ json: pathname.endsWith('/users') ? [user] : pathname.endsWith('/usage') ? [] : { domain_override: null } })
+    })
+    await page.evaluate(() => {
+      const claims = { name: 'admin', role: 'super_admin', exp: Math.floor(Date.now() / 1000) + 3600 }
+      localStorage.setItem('access_token', `x.${btoa(JSON.stringify(claims))}.x`)
+    })
+    await page.goto(url.replace('/login', '/users'))
+    await page.waitForLoadState('networkidle')
+
+    deploy('v2')
+    await focus(page)
+    await expect(page.getByText('Update available')).toBeVisible()
+    await page.getByRole('button', { name: 'Enable' }).click()
+    await expect(page.getByText('Could not enable alice. Try again.')).toBeVisible()
+
+    // Fails when something covers the button.
+    await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Refresh' }).click({ timeout: 3_000 })])
+  })
 })
