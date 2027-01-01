@@ -38,7 +38,7 @@ test.describe('User management', () => {
     const nav = page.locator('nav')
     await expect(nav).toHaveCSS('position', 'fixed')
     await expect(nav).toHaveCSS('bottom', '0px')
-    await expect(nav.getByRole('link')).toHaveText(['Users', 'Usage'])
+    await expect(nav.getByRole('link')).toHaveText(['Users', 'Usage', 'System'])
     await page.getByRole('button', { name: 'Open menu' }).click()
     await expect(nav.getByRole('button', { name: 'Close menu' })).toHaveAttribute('aria-expanded', 'true')
     await expect(page.locator('#primary-menu').getByRole('link')).toHaveText(['Admins', 'Profiles', 'Backup'])

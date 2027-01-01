@@ -10,14 +10,22 @@ interface LayoutProps {
   isSuperAdmin: boolean
 }
 
-interface NavItem { to: string; label: string; icon: IconName; superAdminOnly?: boolean }
+interface NavItem {
+  to: string
+  label: string
+  icon: IconName
+  superAdminOnly?: boolean
+  /** On phones, in the menu instead of the bottom bar. */
+  inMenu?: boolean
+}
 
 const NAV_ITEMS: NavItem[] = [
   { to: '/users', label: 'Users', icon: 'users' },
   { to: '/usage', label: 'Usage', icon: 'chart' },
-  { to: '/admins', label: 'Admins', icon: 'shield', superAdminOnly: true },
-  { to: '/profiles', label: 'Profiles', icon: 'layers', superAdminOnly: true },
-  { to: '/backup', label: 'Backup', icon: 'archive', superAdminOnly: true },
+  { to: '/system', label: 'System', icon: 'server', superAdminOnly: true },
+  { to: '/admins', label: 'Admins', icon: 'shield', superAdminOnly: true, inMenu: true },
+  { to: '/profiles', label: 'Profiles', icon: 'layers', superAdminOnly: true, inMenu: true },
+  { to: '/backup', label: 'Backup', icon: 'archive', superAdminOnly: true, inMenu: true },
 ]
 
 function initials(name: string) {
@@ -48,7 +56,7 @@ export function Layout({ onLogout, username, isSuperAdmin }: LayoutProps) {
 
   const items = NAV_ITEMS.filter((item) => !item.superAdminOnly || isSuperAdmin)
   // On phones these are in the menu: the bottom bar only has room for the main pages.
-  const menuItems = items.filter((item) => item.superAdminOnly)
+  const menuItems = items.filter((item) => item.inMenu)
   const menuHasCurrentPage = menuItems.some((item) => item.to === pathname)
 
   return (
@@ -66,7 +74,7 @@ export function Layout({ onLogout, username, isSuperAdmin }: LayoutProps) {
               <NavLink
                 key={item.to}
                 to={item.to}
-                className={({ isActive }) => `${styles.link} ${isActive ? styles.active : ''} ${item.superAdminOnly ? styles.linkInMenu : ''}`}
+                className={({ isActive }) => `${styles.link} ${isActive ? styles.active : ''} ${item.inMenu ? styles.linkInMenu : ''}`}
                 onClick={() => setMenuOpen(false)}
               >
                 <Icon name={item.icon} />
@@ -129,7 +137,7 @@ export function Layout({ onLogout, username, isSuperAdmin }: LayoutProps) {
         </div>
       </nav>
       <main className={styles.main}>
-        <div className={`${styles.content} ${pathname === '/usage' ? styles.contentWide : ''}`}>
+        <div className={`${styles.content} ${pathname === '/usage' || pathname === '/system' ? styles.contentWide : ''}`}>
           <Outlet />
         </div>
       </main>

@@ -7,6 +7,7 @@ using Microsoft.IdentityModel.Tokens;
 using API.Auth;
 using API.Endpoints;
 using API.Services;
+using API.Services.SystemInfo;
 using API.Services.Xray;
 using API.Storage;
 using Scalar.AspNetCore;
@@ -65,10 +66,16 @@ builder.Services.AddSingleton<VlessUrlGenerator>();
 builder.Services.AddSingleton<SettingsRepository>();
 builder.Services.AddSingleton<BackupService>();
 
+// System information
+builder.Services.AddSingleton(sp => SystemInfoOptions.From(sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddSingleton<HostReader>();
+builder.Services.AddSingleton<SystemHistory>();
+
 // Hosted services
 builder.Services.AddHostedService<XrayConfigSyncService>();
 builder.Services.AddHostedService<MetricsCollectorService>();
 builder.Services.AddHostedService<QuotaEnforcerService>();
+builder.Services.AddHostedService<SystemSamplerService>();
 
 var app = builder.Build();
 
@@ -94,6 +101,7 @@ api.MapUsageEndpoints();
 api.MapSettingsEndpoints();
 api.MapXrayEndpoints();
 api.MapBackupEndpoints();
+api.MapSystemEndpoints();
 
 // SPA fallback
 app.MapFallbackToFile("index.html");

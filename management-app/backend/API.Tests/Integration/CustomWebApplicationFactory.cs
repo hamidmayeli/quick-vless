@@ -52,6 +52,8 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
                 ["Storage:AdminsPath"] = Path.Combine(_tempDir, "admins.json"),
                 ["Storage:UsageHistoryDir"] = Path.Combine(_tempDir, "usage_history"),
                 ["Storage:SettingsPath"] = Path.Combine(_tempDir, "settings.json"),
+                ["Storage:SystemHistoryDir"] = Path.Combine(_tempDir, "system_history"),
+                ["System:NetDevPath"] = Path.Combine(_tempDir, "net_dev"),
                 ["Xray:RuntimeDir"] = RuntimeDir,
                 ["Xray:RestartConfirmTimeoutSeconds"] = "0",
                 ["Xray:BinaryPath"] = "nonexistent-xray-binary",

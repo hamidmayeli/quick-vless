@@ -84,6 +84,10 @@ const UsagePage = lazyPage(async () => {
   const { UsagePage } = await import('@/pages/UsagePage')
   return { default: UsagePage }
 })
+const SystemPage = lazyPage(async () => {
+  const { SystemPage } = await import('@/pages/SystemPage')
+  return { default: SystemPage }
+})
 const AdminsPage = lazyPage(async () => {
   const { AdminsPage } = await import('@/pages/AdminsPage')
   return { default: AdminsPage }
@@ -122,6 +126,7 @@ export function App() {
                 <Route index element={<Navigate to="/users" replace />} />
                 <Route path="/users" element={<UsersPage showOwner={isSuperAdmin} />} />
                 <Route path="/usage" element={<UsagePage />} />
+                <Route path="/system" element={isSuperAdmin ? <SystemPage /> : <Navigate to="/users" replace />} />
                 <Route path="/admins" element={isSuperAdmin ? <AdminsPage /> : <Navigate to="/users" replace />} />
                 <Route path="/profiles" element={isSuperAdmin ? <ProfilesPage /> : <Navigate to="/users" replace />} />
                 <Route path="/backup" element={isSuperAdmin ? <BackupPage /> : <Navigate to="/users" replace />} />
