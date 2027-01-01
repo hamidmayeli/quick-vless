@@ -50,7 +50,7 @@ public sealed class QuotaEnforcerService(
                 {
                     user.Enabled = false;
                     await userRepo.UpdateAsync(user);
-                    await runtime.UserUpdatedAsync(user, wasEnabled: true);
+                    await runtime.UserUpdatedAsync(user);
                 }
             }
         }

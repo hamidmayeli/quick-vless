@@ -255,7 +255,7 @@ public sealed class XrayRuntimeTests : IDisposable
 
         alice.Enabled = false;
         await _users.UpdateAsync(alice);
-        await runtime.UserUpdatedAsync(alice, wasEnabled: true);
+        await runtime.UserUpdatedAsync(alice);
         Assert.Empty(ClientsOf(RuntimeConfig(), "vless-in"));
 
         Assert.Equal(

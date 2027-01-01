@@ -101,13 +101,12 @@ public sealed class XrayRuntime(
     public Task UserRemovedAsync(User user) =>
         ChangeUsersAsync(() => user.Enabled ? RemoveFromXrayAsync(user.Id, user.Secret) : Task.CompletedTask);
 
-    public Task UserUpdatedAsync(User user, bool wasEnabled) =>
-        ChangeUsersAsync(() => (wasEnabled, user.Enabled) switch
-        {
-            (false, true) => AddToXrayAsync(user),
-            (true, false) => RemoveFromXrayAsync(user.Id, user.Secret),
-            _ => Task.CompletedTask,
-        });
+    /// <summary>
+    /// Tells Xray even if the status didn't change: an earlier update may have saved the user and then failed.
+    /// Adding a user twice, or removing one who isn't there, does nothing.
+    /// </summary>
+    public Task UserUpdatedAsync(User user) =>
+        ChangeUsersAsync(() => user.Enabled ? AddToXrayAsync(user) : RemoveFromXrayAsync(user.Id, user.Secret));
 
     public Task SecretRotatedAsync(User user, string oldSecret) =>
         ChangeUsersAsync(async () =>

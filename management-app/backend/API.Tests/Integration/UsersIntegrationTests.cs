@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using API.Services;
+using API.Tests.Fakes;
 
 namespace API.Tests.Integration;
 
@@ -147,6 +150,38 @@ public sealed class UsersIntegrationTests : IDisposable
         Assert.Equal(JsonValueKind.Null, stored.GetProperty("quota").ValueKind);
         Assert.Equal(JsonValueKind.Null, stored.GetProperty("expiry").ValueKind);
         Assert.Equal("Limited", stored.GetProperty("name").GetString());
+    }
+
+    [Theory]
+    [InlineData(true, "add")]
+    [InlineData(false, "remove")]
+    public async Task UpdateUser_RetryAfterXrayConfigCouldNotBeWritten_StillReachesXray(bool enabled, string operation)
+    {
+        var xray = new FakeXrayClient();
+        using var factory = new CustomWebApplicationFactory { TestServices = s => s.AddSingleton<IXrayClient>(xray) }.WithProfiles("vless-reality");
+        var client = await TestAuth.CreateSuperAdminClientAsync(factory);
+        var user = await TestAuth.CreateUserAsync(client, "Alice", enabled: !enabled);
+        var url = $"/api/v1/users/{user.GetProperty("id").GetString()}";
+        // A folder in the place of the temporary file makes the write fail.
+        var blocked = Path.Combine(factory.RuntimeDir, "config.json.tmp");
+        Directory.CreateDirectory(blocked);
+        xray.Calls.Clear();
+
+        var first = await TryPutAsync();
+        Assert.NotEqual(HttpStatusCode.OK, first);
+        Assert.Empty(xray.Calls);
+        Directory.Delete(blocked);
+
+        Assert.Equal(HttpStatusCode.OK, await TryPutAsync());
+        Assert.NotEmpty(xray.Calls);
+        Assert.All(xray.Calls, call => Assert.Equal((operation, user.GetProperty("secret").GetString()), (call.Op, call.Secret)));
+
+        // The test server passes an unhandled exception on instead of answering 500.
+        async Task<HttpStatusCode> TryPutAsync()
+        {
+            try { return (await client.PutAsJsonAsync(url, new { enabled })).StatusCode; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return HttpStatusCode.InternalServerError; }
+        }
     }
 
     private async Task<string> CreateLimitedUserAsync()

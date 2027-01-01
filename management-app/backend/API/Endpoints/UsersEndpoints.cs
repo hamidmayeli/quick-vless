@@ -63,14 +63,13 @@ public static class UsersEndpoints
                 return Results.NotFound();
             }
 
-            var wasEnabled = existing.Enabled;
             existing.Name = req.Name ?? existing.Name;
             if (req.HasQuota) existing.Quota = req.Quota;
             if (req.HasExpiry) existing.Expiry = req.Expiry;
             existing.SingleConnection = req.SingleConnection ?? existing.SingleConnection;
             existing.Enabled = req.Enabled ?? existing.Enabled;
             await repo.UpdateAsync(existing);
-            await xray.UserUpdatedAsync(existing, wasEnabled);
+            await xray.UserUpdatedAsync(existing);
             logger.LogInformation("PUT /users/{Id} — updated, enabled={Enabled}", id, existing.Enabled);
             return Results.Ok(existing);
         });
