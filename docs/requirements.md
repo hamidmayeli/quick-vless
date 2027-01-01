@@ -26,6 +26,28 @@ sudo ufw status
 
 Port 80 is used for HTTP-01 certificate challenges; port 443 serves the management UI and VPN traffic.
 
+## Secure SSH Access (Optional)
+
+`secure-ssh.sh` turns off SSH password login for every account on the server, so only SSH keys work. It needs OpenSSH 8.2 or later, as in Ubuntu 22.04 and 24.04.
+
+1. On your own computer, create a key if you don't have one, and copy the public half:
+
+   ```bash
+   ssh-keygen -t ed25519
+   cat ~/.ssh/id_ed25519.pub
+   ```
+
+2. On the server, run the script with that public key. Leave out `--key` if you already log in with a key. Use `--user NAME` if you log in with a different account from the one running `sudo`:
+
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/hamidmayeli/quick-vless/refs/heads/main/secure-ssh.sh
+   sudo bash secure-ssh.sh --key "ssh-ed25519 AAAA... me@laptop"
+   ```
+
+3. Keep that session open, log in from a new terminal, then type `yes`. If you answer anything else, lose the connection, or don't answer within 3 minutes, the script restores the previous settings.
+
+Anyone else who logs in to the server with a password needs a key first. To allow passwords again, run `sudo bash secure-ssh.sh --revert`.
+
 ## Hostnames and DNS
 
 A domain or subdomain is required for the management UI. Create an A record pointing it to the server's public IPv4 address, and wait for DNS to resolve before installation. Keep this record DNS-only; do not proxy it through Cloudflare.
