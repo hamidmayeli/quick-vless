@@ -46,12 +46,12 @@ cd quick-vless
 #    https://manage.example.com
 #    Enter any username and password — the first login creates the super admin account
 
-# 4. Add users on the Users page, then click "Copy Config URL" next to each user
+# 4. Add users on the Users page, then click "Share access" next to each user
 #    (Optional) Add more admins on the Admins page — each admin only sees their own users
 #    (Optional) Switch the active connection profile on the Profiles page
 
-# 5. Share the config URL with each VPN user
-#    They open it in their VLESS client or scan the QR code on the Config page
+# 5. Send the link or QR code to each VPN user
+#    They open or scan it in their VLESS client
 ```
 
 ## Documentation

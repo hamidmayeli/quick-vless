@@ -1,0 +1,51 @@
+/* Always dark on white, in both themes: many scanners can't read inverted codes. */
+.qr {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 12.5rem;
+  height: 12.5rem;
+  overflow: hidden;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+
+.link {
+  display: block;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.actions button { height: 2.75rem; }
+
+.details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem 1.25rem;
+  margin: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  font-size: 0.875rem;
+}
+
+.details dt { color: var(--text-subtle); }
+.details dd { margin: 0; color: var(--text-strong); }

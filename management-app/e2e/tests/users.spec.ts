@@ -64,10 +64,29 @@ test.describe('User management', () => {
     await page.getByRole('button', { name: 'Apply changes' }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
 
-    await page.getByRole('button', { name: 'Copy Config URL' }).click()
+    await page.getByRole('button', { name: 'Share access' }).click()
+    await page.getByRole('button', { name: 'Copy link' }).click()
 
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe(`https://links.example.com/api/v1/config/${user.id}`)
+  })
+
+  test('share dialog shows the access details and copies the QR code as an image', async ({ page, request, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const user = await createUser(request, await apiLogin(request, SUPER_ADMIN), 'ShareUser')
+    await loginAndNavigate(page)
+
+    await page.getByRole('button', { name: 'Share access' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Share access: ShareUser' })
+    await expect(dialog.getByRole('img', { name: 'QR code for ShareUser' })).toBeVisible()
+    await expect(dialog).toContainText(`/api/v1/config/${user.id}`)
+
+    await dialog.getByRole('button', { name: 'Copy QR' }).click()
+    await expect(dialog.getByRole('button', { name: 'Copied!' })).toBeVisible()
+    expect(await page.evaluate(async () => (await navigator.clipboard.read())[0].types)).toContain('image/png')
+
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
   })
 
   test('applies local settings without writing an unchanged domain override', async ({ page }) => {
@@ -94,11 +113,12 @@ test.describe('User management', () => {
     await page.route('**/api/v1/settings', (route) => route.abort())
     await loginAndNavigate(page)
 
-    await page.getByRole('button', { name: 'Copy Config URL' }).click()
+    await page.getByRole('button', { name: 'Share access' }).click()
+    await page.getByRole('button', { name: 'Copy link' }).click()
 
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe(`${new URL(page.url()).origin}/api/v1/config/${user.id}`)
-    await expect(page.getByRole('alert')).toContainText('copied using the current domain')
+    await expect(page.getByRole('alert')).toContainText('uses the current domain')
   })
 
   test('refreshes users when the page becomes visible again', async ({ page }) => {

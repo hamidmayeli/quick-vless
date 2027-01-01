@@ -53,12 +53,6 @@
   flex-wrap: wrap;
 }
 
-.copied,
-.copied:hover:not(:disabled) {
-  border-color: var(--success);
-  color: var(--success);
-}
-
 @media (max-width: 900px) {
   .meter { max-width: none; }
 }
