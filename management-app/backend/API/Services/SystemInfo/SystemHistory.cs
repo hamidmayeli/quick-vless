@@ -29,12 +29,30 @@ public sealed class SystemHistory(SystemInfoOptions options)
         _clock = now;
         Directory.CreateDirectory(options.HistoryDir);
         DeleteOldFiles(DayFiles(), now);
-        var samples = new Queue<SystemSample>();
-        // Files from after today were written with a wrong clock. They go first, so the limit drops them first.
-        foreach (var file in DayFiles().OrderBy(f => !IsAfter(f, now)))
-            foreach (var line in File.ReadLines(file))
-                if (TryParseLine(line, out var sample)) Enqueue(samples, sample);
-        lock (_lock) _samples = samples;
+
+        // Starts with what is in memory: a reload must not lose samples that couldn't be written, or whose file
+        // was removed because of a wrong clock.
+        var samples = new List<SystemSample>(_samples);
+        Exception? failure = null;
+        foreach (var file in DayFiles())
+        {
+            try
+            {
+                foreach (var line in File.ReadLines(file))
+                    if (TryParseLine(line, out var sample)) samples.Add(sample);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failure = ex;
+            }
+        }
+
+        // Samples from after today were taken with a wrong clock. They go first, so the limit drops them first.
+        var today = now / 86_400;
+        var ordered = samples.DistinctBy(s => s.Time).OrderBy(s => s.Time / 86_400 <= today).ThenBy(s => s.Time);
+        var loaded = new Queue<SystemSample>(ordered.TakeLast(MaxSamples));
+        lock (_lock) _samples = loaded;
+        if (failure is not null) throw new IOException("Part of the history could not be read", failure);
     }
 
     /// <summary>Kept in memory even if writing the file fails, e.g. because the disk is full.</summary>
@@ -43,7 +61,8 @@ public sealed class SystemHistory(SystemInfoOptions options)
         lock (_lock)
         {
             _latest = sample;
-            Enqueue(_samples, sample);
+            _samples.Enqueue(sample);
+            while (_samples.Count > MaxSamples) _samples.Dequeue();
         }
         // If the clock was behind until now, Load took the newest days for future ones and dropped them first.
         var clockJumped = sample.Time - _clock > ClockJumpSeconds;
@@ -62,11 +81,7 @@ public sealed class SystemHistory(SystemInfoOptions options)
     }
 
     // The history starts and ends partway through a day, so it takes one day more than it covers.
-    private void Enqueue(Queue<SystemSample> samples, SystemSample sample)
-    {
-        samples.Enqueue(sample);
-        while (samples.Count > (options.HistoryDays + 1) * SamplesPerDay) samples.Dequeue();
-    }
+    private int MaxSamples => (options.HistoryDays + 1) * SamplesPerDay;
 
     /// <summary>Counts files from after today separately, so they can't push out the real history.</summary>
     private void DeleteOldFiles(List<string> files, long now)

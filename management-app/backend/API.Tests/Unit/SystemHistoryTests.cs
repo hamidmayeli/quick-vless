@@ -113,6 +113,54 @@ public sealed class SystemHistoryTests : IDisposable
         Assert.Equal(Midnight + Day, history.Latest?.Time);
     }
 
+    [Fact]
+    public void AClockThatKeepsJumpingAhead_DoesNotCostTheHistoryInMemory()
+    {
+        Directory.CreateDirectory(_dir);
+        for (var day = 2; day >= 0; day--) WriteFullDay(Midnight - day * Day);
+        var history = Create(days: 2);
+        var now = Midnight + Day - 15;
+        history.Load(now);
+
+        for (var jump = 1; jump <= 3; jump++)
+        {
+            history.Add(Sample(now + jump * 30 * Day));
+            history.Add(Sample(now + jump * 15));
+        }
+
+        Assert.Equal(2 * 5_760 + 3, history.Between(Midnight - Day, now + 45).Count);
+    }
+
+    [Fact]
+    public void AJumpAhead_KeepsSamplesThatCouldNotBeWritten()
+    {
+        var history = Create();
+        history.Load(Midnight);
+        // A folder in the place of the file makes the write fail.
+        var blocked = Path.Combine(_dir, "20260910.csv");
+        Directory.CreateDirectory(blocked);
+        Assert.ThrowsAny<Exception>(() => history.Add(Sample(Midnight + 15)));
+        Directory.Delete(blocked);
+
+        history.Add(Sample(Midnight + 7_200));
+
+        Assert.Equal([Midnight + 15, Midnight + 7_200], All(history).Select(s => s.Time));
+    }
+
+    [Fact]
+    public void Load_KeepsTheOtherDaysWhenOneFileCannotBeRead()
+    {
+        Directory.CreateDirectory(_dir);
+        for (var day = 2; day >= 0; day--) WriteFullDay(Midnight - day * Day);
+        var history = Create();
+
+        using (File.Open(Path.Combine(_dir, "20260909.csv"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            // Still reported, so that it ends up in the log.
+            Assert.ThrowsAny<IOException>(() => history.Load(Midnight + Day - 15));
+
+        Assert.Equal(2 * 5_760, All(history).Count);
+    }
+
     private void WriteFullDay(long from) => File.WriteAllLines(
         Path.Combine(_dir, DateTimeOffset.FromUnixTimeSeconds(from).ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".csv"),
         Enumerable.Range(0, 5_760).Select(i => SystemHistory.Format(Sample(from + i * 15))));
