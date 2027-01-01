@@ -49,6 +49,19 @@
   font-size: 0.82rem;
 }
 
+/* ───── Section anchors ───── */
+.section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* Clears the sticky top bar. */
+  scroll-margin-top: 5rem;
+}
+
+.sectionTop { scroll-margin-top: 6rem; }
+
+.section:focus,
+.sectionTop:focus { outline: none; }
+
 /* ───── Chart cards ───── */
 .chartCard { padding-bottom: 1rem; }
 
@@ -248,6 +261,8 @@
 }
 
 @media (max-width: 640px) {
+  .section,
+  .sectionTop { scroll-margin-top: 1rem; }
   .filterBar { padding: 0.75rem; }
   .filterGroupEnd { margin-left: 0; }
   .shareLayout { grid-template-columns: 1fr; }
