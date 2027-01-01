@@ -120,6 +120,50 @@ public sealed class UsersIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateUser_LeavesOutQuotaAndExpiry_KeepsThem()
+    {
+        var id = await CreateLimitedUserAsync();
+
+        // What the Enable and Disable buttons send.
+        var response = await _client.PutAsJsonAsync($"/api/v1/users/{id}", new { enabled = true });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var stored = Assert.Single((await _client.GetFromJsonAsync<JsonElement[]>("/api/v1/users"))!);
+        Assert.True(stored.GetProperty("enabled").GetBoolean());
+        Assert.Equal(10_737_418_240, stored.GetProperty("quota").GetInt64());
+        Assert.Equal("2030-01-01", stored.GetProperty("expiry").GetString());
+    }
+
+    [Fact]
+    public async Task UpdateUser_QuotaAndExpiryNull_RemovesThem()
+    {
+        var id = await CreateLimitedUserAsync();
+
+        // What the edit form sends when both fields are cleared.
+        var response = await _client.PutAsJsonAsync($"/api/v1/users/{id}", new { quota = (long?)null, expiry = (string?)null });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var stored = Assert.Single((await _client.GetFromJsonAsync<JsonElement[]>("/api/v1/users"))!);
+        Assert.Equal(JsonValueKind.Null, stored.GetProperty("quota").ValueKind);
+        Assert.Equal(JsonValueKind.Null, stored.GetProperty("expiry").ValueKind);
+        Assert.Equal("Limited", stored.GetProperty("name").GetString());
+    }
+
+    private async Task<string> CreateLimitedUserAsync()
+    {
+        var response = await _client.PostAsJsonAsync("/api/v1/users", new
+        {
+            name = "Limited",
+            quota = 10_737_418_240,
+            expiry = "2030-01-01",
+            single_connection = false,
+            enabled = false,
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+    }
+
+    [Fact]
     public async Task DeleteUser_NonExistent_Returns404()
     {
         var response = await _client.DeleteAsync("/api/v1/users/nonexistent-id");

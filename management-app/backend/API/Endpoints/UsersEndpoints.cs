@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using API.Auth;
 using API.Models;
 using API.Services.Xray;
@@ -64,8 +65,8 @@ public static class UsersEndpoints
 
             var wasEnabled = existing.Enabled;
             existing.Name = req.Name ?? existing.Name;
-            existing.Quota = req.Quota;
-            existing.Expiry = req.Expiry;
+            if (req.HasQuota) existing.Quota = req.Quota;
+            if (req.HasExpiry) existing.Expiry = req.Expiry;
             existing.SingleConnection = req.SingleConnection ?? existing.SingleConnection;
             existing.Enabled = req.Enabled ?? existing.Enabled;
             await repo.UpdateAsync(existing);
@@ -102,10 +103,21 @@ public static class UsersEndpoints
         bool SingleConnection,
         bool Enabled);
 
-    public record UpdateUserRequest(
-        string? Name,
-        long? Quota,
-        DateOnly? Expiry,
-        bool? SingleConnection,
-        bool? Enabled);
+    /// <summary>Fields that are left out stay as they are. For quota and expiry, null means "remove it".</summary>
+    public sealed class UpdateUserRequest
+    {
+        private readonly long? _quota;
+        private readonly DateOnly? _expiry;
+
+        public string? Name { get; init; }
+        public bool? SingleConnection { get; init; }
+        public bool? Enabled { get; init; }
+
+        // Only set when the field is in the request.
+        public long? Quota { get => _quota; init { _quota = value; HasQuota = true; } }
+        public DateOnly? Expiry { get => _expiry; init { _expiry = value; HasExpiry = true; } }
+
+        [JsonIgnore] public bool HasQuota { get; private init; }
+        [JsonIgnore] public bool HasExpiry { get; private init; }
+    }
 }
