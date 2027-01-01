@@ -33,7 +33,7 @@
     "globals": "^17.15.1",
     "rest_api_faker": "^0.0.7",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-eslint": "^8.77.0",
+    "typescript-eslint": "^8.79.0",
     "vite": "^8.4.6",
     "vite-plugin-pwa": "^2.0.0"
   }
