@@ -19,6 +19,7 @@
 }
 
 .filterGroupEnd { margin-left: auto; }
+.filterGroupFull { flex-basis: 100%; }
 
 .filterLabel {
   color: var(--text-subtle);

@@ -7,6 +7,7 @@ export interface User {
   single_connection: boolean
   enabled: boolean
   created_by?: string | null
+  tags: string[]
 }
 
 export type AdminRole = 'super_admin' | 'admin'

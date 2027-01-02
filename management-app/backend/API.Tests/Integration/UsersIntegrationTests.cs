@@ -58,6 +58,62 @@ public sealed class UsersIntegrationTests : IDisposable
         Assert.True(user.TryGetProperty("id", out var id) && !string.IsNullOrEmpty(id.GetString()));
     }
 
+    private static string[] TagsOf(JsonElement user) =>
+        [.. user.GetProperty("tags").EnumerateArray().Select(t => t.GetString()!)];
+
+    private Task<HttpResponseMessage> CreateWithTagsAsync(params string?[] tags) =>
+        _client.PostAsJsonAsync("/api/v1/users", new { name = "Tagged", single_connection = false, enabled = false, tags });
+
+    [Fact]
+    public async Task Tags_AreCleanedUpAndStored()
+    {
+        var response = await CreateWithTagsAsync(" family ", "", null, "VIP", "vip", "  ");
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(["family", "VIP"], TagsOf(await response.Content.ReadFromJsonAsync<JsonElement>()));
+        Assert.Equal(["family", "VIP"], TagsOf(Assert.Single((await _client.GetFromJsonAsync<JsonElement[]>("/api/v1/users"))!)));
+    }
+
+    [Fact]
+    public async Task Tags_StayWhenLeftOut_AndCanBeReplacedAndRemoved()
+    {
+        var created = await (await CreateWithTagsAsync("family")).Content.ReadFromJsonAsync<JsonElement>();
+        var url = $"/api/v1/users/{created.GetProperty("id").GetString()}";
+        async Task<string[]> UpdateAsync(object change) =>
+            TagsOf(await (await _client.PutAsJsonAsync(url, change)).Content.ReadFromJsonAsync<JsonElement>());
+
+        Assert.Equal(["family"], await UpdateAsync(new { name = "Renamed" }));
+        Assert.Equal(["work", "VIP"], await UpdateAsync(new { tags = new[] { "work", "VIP" } }));
+        Assert.Empty(await UpdateAsync(new { tags = Array.Empty<string>() }));
+    }
+
+    [Fact]
+    public async Task Tags_UserWithoutThem_HasAnEmptyList()
+    {
+        // Also how users look that were stored before tags existed.
+        _factory.SeedFile("users.json", """[{ "id": "old", "name": "Old", "secret": "s", "enabled": false }]""");
+
+        Assert.Empty(TagsOf(Assert.Single((await _client.GetFromJsonAsync<JsonElement[]>("/api/v1/users"))!)));
+    }
+
+    [Fact]
+    public async Task Tags_TooManyOrTooLong_Return400AndChangeNothing()
+    {
+        string[] tooMany = [.. Enumerable.Range(1, 11).Select(i => $"tag{i}")];
+        var tooLong = new string('x', 31);
+        Assert.Equal(HttpStatusCode.Created, (await CreateWithTagsAsync(tooMany[..10])).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await CreateWithTagsAsync(tooMany)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await CreateWithTagsAsync(tooLong)).StatusCode);
+
+        var user = Assert.Single((await _client.GetFromJsonAsync<JsonElement[]>("/api/v1/users"))!);
+        var update = await _client.PutAsJsonAsync($"/api/v1/users/{user.GetProperty("id").GetString()}", new { name = "Changed", tags = new[] { tooLong } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, update.StatusCode);
+        user = Assert.Single((await _client.GetFromJsonAsync<JsonElement[]>("/api/v1/users"))!);
+        Assert.Equal("Tagged", user.GetProperty("name").GetString());
+        Assert.Equal(10, TagsOf(user).Length);
+    }
+
     [Fact]
     public async Task CreateUser_AppearsInList()
     {

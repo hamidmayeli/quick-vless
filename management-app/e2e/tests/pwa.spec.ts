@@ -137,7 +137,7 @@ test.describe('Update notification', () => {
   test('stays usable next to an error message', async ({ page }) => {
     await firstVisit(page)
     // The proxy only plays deployments, so the API is faked here.
-    const user = { id: '1', name: 'alice', quota: null, expiry: null, single_connection: false, enabled: false, created_by: 'admin' }
+    const user = { id: '1', name: 'alice', quota: null, expiry: null, single_connection: false, enabled: false, created_by: 'admin', tags: [] }
     await page.route('**/api/v1/**', (route) => {
       if (route.request().method() !== 'GET') return route.fulfill({ status: 500 })
       const { pathname } = new URL(route.request().url())

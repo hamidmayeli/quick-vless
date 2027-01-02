@@ -287,4 +287,63 @@ test.describe('User management', () => {
     await dialog.getByRole('button', { name: 'Delete' }).click()
     await expect(cell).toHaveCount(0)
   })
+
+  test('tags can be added, suggested, removed and searched', async ({ page, request }) => {
+    const headers = authHeader(await apiLogin(request, SUPER_ADMIN))
+    const tagsOf = async (name: string) => {
+      const users = await (await request.get('/api/v1/users', { headers })).json() as { name: string; tags: string[] }[]
+      return users.find((user) => user.name === name)?.tags
+    }
+    await request.post('/api/v1/users', { headers, data: { name: 'Alice', single_connection: false, enabled: false, tags: ['VIP', 'family'] } })
+    await loginAndNavigate(page)
+
+    await page.getByRole('button', { name: 'Add user' }).click()
+    const form = page.getByRole('dialog')
+    const input = form.getByLabel('Tags')
+    await form.getByLabel('Name').fill('Bob')
+    await input.fill('work')
+    await input.press('Enter')
+    await expect(form.getByRole('button', { name: 'Remove tag work' })).toBeVisible()
+    // The spelling that is already in use wins.
+    await input.fill('vip')
+    await input.press(',')
+    await expect(form.getByRole('button', { name: 'Remove tag VIP' })).toBeVisible()
+    await form.getByRole('button', { name: 'Add tag family' }).click()
+    await form.getByRole('button', { name: 'Remove tag work' }).click()
+    // Typed but not added with Enter: saved all the same.
+    await input.fill('friends')
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(form).toHaveCount(0)
+    expect(await tagsOf('Bob')).toEqual(['VIP', 'family', 'friends'])
+
+    const alice = page.getByRole('row', { name: /Alice/ })
+    const bob = page.getByRole('row', { name: /Bob/ })
+    await expect(bob).toContainText('friends')
+    await page.getByLabel('Search users').fill('FRIENDS')
+    await expect(alice).toHaveCount(0)
+    await expect(bob).toBeVisible()
+
+    await bob.getByRole('button', { name: 'Edit' }).click()
+    for (const tag of ['VIP', 'family', 'friends']) await form.getByRole('button', { name: `Remove tag ${tag}` }).click()
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(form).toHaveCount(0)
+    expect(await tagsOf('Bob')).toEqual([])
+  })
+
+  test('a user has at most 10 tags', async ({ page, request }) => {
+    const headers = authHeader(await apiLogin(request, SUPER_ADMIN))
+    const tags = Array.from({ length: 9 }, (_, i) => `tag${i}`)
+    await request.post('/api/v1/users', { headers, data: { name: 'Alice', single_connection: false, enabled: false, tags } })
+    await loginAndNavigate(page)
+
+    await page.getByRole('button', { name: 'Edit' }).click()
+    const input = page.getByRole('dialog').getByLabel('Tags')
+    await input.fill('last')
+    await input.press('Enter')
+    await expect(input).not.toBeEditable()
+    // The button is gone after this, so the keyboard continues in the field.
+    await page.getByRole('button', { name: 'Remove tag tag0' }).press('Enter')
+    await expect(input).toBeEditable()
+    await expect(input).toBeFocused()
+  })
 })

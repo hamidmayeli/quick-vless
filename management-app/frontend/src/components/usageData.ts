@@ -23,7 +23,8 @@ export type UserColors = Map<string, SeriesStyle>
 
 /**
  * Assigns each user a stable color slot by all-time usage, so the heaviest users get the base hues
- * and a user keeps the same color on every chart regardless of period or selection.
+ * and a user keeps the same color on every chart regardless of period or selection. Pass only the users that are
+ * shown: there aren't enough colors for everyone.
  */
 export function buildUserColors(summaries: { userId: string; name: string; totalBytes: number }[]): UserColors {
   const ranked = [...summaries].sort((a, b) => b.totalBytes - a.totalBytes || a.name.localeCompare(b.name))

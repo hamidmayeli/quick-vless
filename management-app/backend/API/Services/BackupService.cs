@@ -184,6 +184,7 @@ public sealed partial class BackupService(
             // Blank names are fine: the app lets admins create them, so its own backups contain them.
             if (user.Name is null) throw Bad($"contains a user without a name ({user.Id}).");
             if (!IsXrayId(user.Secret)) throw Bad($"contains an invalid secret for user {user.Name}.");
+            if (!UserTags.AreValid(user.Tags)) throw Bad($"contains invalid tags for user {user.Name}.");
             if (!ids.Add(user.Id)) throw Bad($"contains two users with the same id ({user.Id}).");
             if (!secrets.Add(user.Secret)) throw Bad($"contains two users with the same secret ({user.Name}).");
         }

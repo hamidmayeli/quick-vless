@@ -46,6 +46,8 @@ Stores user identities, proxy settings, quota limits, and current connection sta
 
 *Each user also stores `created_by`: the username of the admin who created it. Users created before admin scoping existed have `created_by: null` and are visible only to the super admin.*
 
+*`tags` is a list of up to 10 tags of up to 30 characters. "VIP" and "vip" are the same tag. Users stored before tags existed have none.*
+
 ### 1.2 Usage Log (`usage_history/20260913.csv`)
 
 Appends periodic byte-count snapshots to calculate consumption without modifying historical entries.

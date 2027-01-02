@@ -11,4 +11,5 @@ public sealed class User
     public bool Enabled { get; set; }
     // Username of the admin who created the user. Null for users created before admin scoping existed.
     public string? CreatedBy { get; set; }
+    public List<string> Tags { get; set => field = UserTags.Clean(value); } = [];
 }

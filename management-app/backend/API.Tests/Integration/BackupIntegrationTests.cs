@@ -213,6 +213,19 @@ public sealed class BackupIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task ExportThenImport_KeepsTags()
+    {
+        await _super.PostAsJsonAsync("/api/v1/users", new { name = "Tagged", single_connection = false, enabled = false, tags = new[] { "family", "VIP" } });
+        var zip = await _super.GetByteArrayAsync(BackupUrl);
+        await _super.DeleteAsync($"/api/v1/users/{(await _super.GetFromJsonAsync<JsonElement[]>("/api/v1/users"))![0].GetProperty("id").GetString()}");
+
+        Assert.Equal(HttpStatusCode.OK, (await ImportAsync(_super, zip)).StatusCode);
+
+        var user = Assert.Single((await _super.GetFromJsonAsync<JsonElement[]>("/api/v1/users"))!);
+        Assert.Equal("""["family","VIP"]""", JsonSerializer.Serialize(user.GetProperty("tags")));
+    }
+
+    [Fact]
     public async Task Import_FailsHalfway_StillDisconnectsRemovedUsers()
     {
         var removed = await CreateEnabledUserAsync("Current");
@@ -345,6 +358,7 @@ public sealed class BackupIntegrationTests : IDisposable
         { "without an id", $$"""[{ "id": "", "name": "x", "secret": "{{SecretA}}" }]""", Admins, null },
         { "without a name", $$"""[{ "id": "a", "name": null, "secret": "{{SecretA}}" }]""", Admins, null },
         { "invalid secret", """[{ "id": "a", "name": "x", "secret": "this-is-neither-a-uuid-nor-short-enough" }]""", Admins, null },
+        { "invalid tags", $$"""[{ "id": "a", "name": "x", "secret": "{{SecretA}}", "tags": ["this tag is longer than thirty characters"] }]""", Admins, null },
         { "same id", $$"""[{ "id": "a", "name": "x", "secret": "{{SecretA}}" }, { "id": "a", "name": "y", "secret": "{{SecretB}}" }]""", Admins, null },
         { "same secret", $$"""[{ "id": "a", "name": "x", "secret": "{{SecretA}}" }, { "id": "b", "name": "y", "secret": "{{SecretA}}" }]""", Admins, null },
         { "invalid password", Users, """[{ "username": "root", "role": "super_admin", "password_hash": "h", "password_salt": "s" }]""", null },
