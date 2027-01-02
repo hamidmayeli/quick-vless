@@ -356,6 +356,23 @@ test.describe('User management', () => {
     expect(user.tags).toEqual(['red', 'green', 'light blue', 'dark blue', longest])
   })
 
+  test('an emoji that only half fits in a tag is left out', async ({ page, request }) => {
+    const headers = authHeader(await apiLogin(request, SUPER_ADMIN))
+    await createUser(request, await apiLogin(request, SUPER_ADMIN), 'Alice')
+    await loginAndNavigate(page)
+    await page.getByRole('button', { name: 'Edit' }).click()
+    const form = page.getByRole('dialog')
+
+    await form.getByLabel('Tags').focus()
+    // Once as a finished tag, once as the text that is still in the field.
+    await page.keyboard.insertText(`${'a'.repeat(29)}🎉,${'b'.repeat(29)}🎉`)
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(form).toHaveCount(0)
+
+    const [user] = await (await request.get('/api/v1/users', { headers })).json()
+    expect(user.tags).toEqual(['a'.repeat(29), 'b'.repeat(29)])
+  })
+
   test('a user has at most 10 tags', async ({ page, request }) => {
     const headers = authHeader(await apiLogin(request, SUPER_ADMIN))
     const tags = Array.from({ length: 9 }, (_, i) => `tag${i}`)

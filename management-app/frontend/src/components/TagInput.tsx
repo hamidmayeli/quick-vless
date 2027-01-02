@@ -1,5 +1,5 @@
 import { useRef, type MouseEvent } from 'react'
-import { addTag, MAX_TAG_LENGTH, MAX_TAGS, tagKey } from '@/services/tags'
+import { addTag, cutTag, MAX_TAGS, tagKey } from '@/services/tags'
 import { Icon } from './Icon'
 import ui from '@/styles/ui.module.css'
 import styles from './TagInput.module.css'
@@ -41,7 +41,7 @@ export function TagInput({ tags, known, draft, onChange }: TagInputProps) {
             const finished = event.target.value.split(',')
             const rest = finished.pop() ?? ''
             const next = finished.reduce((all, tag) => addTag(all, tag, known), tags)
-            onChange(next, next.length >= MAX_TAGS ? '' : rest.trimStart().slice(0, MAX_TAG_LENGTH))
+            onChange(next, next.length >= MAX_TAGS ? '' : cutTag(rest.trimStart()))
           }}
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.nativeEvent.isComposing || !draft.trim()) return
