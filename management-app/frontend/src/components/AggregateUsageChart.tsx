@@ -4,7 +4,7 @@ import { AXIS_TICK, buildUsageData, formatBytes, seriesColor, TOOLTIP_PROPS, typ
 import ui from '@/styles/ui.module.css'
 import styles from '../pages/UsagePage.module.css'
 
-interface AggregateUsageChartProps { records: UsageRecord[]; users: User[]; isSuperAdmin: boolean; grouping: UsageGrouping; timeZone?: string }
+interface AggregateUsageChartProps { records: UsageRecord[]; users: User[]; isSuperAdmin: boolean; grouping: UsageGrouping; timeZone?: string; title: string }
 
 const GROUPING_LABEL: Record<UsageGrouping, string> = {
   none: 'Every sample',
@@ -12,7 +12,7 @@ const GROUPING_LABEL: Record<UsageGrouping, string> = {
   daily: 'Traffic per day',
 }
 
-export function AggregateUsageChart({ records, users, isSuperAdmin, grouping, timeZone }: AggregateUsageChartProps) {
+export function AggregateUsageChart({ records, users, isSuperAdmin, grouping, timeZone, title }: AggregateUsageChartProps) {
   const usageData = buildUsageData(records, grouping, timeZone)
   const ownerByUserId = new Map(users.map((user) => [user.id, (user.created_by ?? 'Unknown admin').toLowerCase()]))
   const adminSeries = isSuperAdmin
@@ -41,7 +41,7 @@ export function AggregateUsageChart({ records, users, isSuperAdmin, grouping, ti
     <section className={`${ui.card} ${styles.chartCard}`}>
       <div className={ui.cardHeader}>
         <div>
-          <h3 className={ui.cardTitle}>All users</h3>
+          <h3 className={ui.cardTitle}>{title}</h3>
           <p className={ui.cardSubtitle}>{GROUPING_LABEL[grouping]} · {formatBytes(totalBytes)} in this period</p>
         </div>
       </div>
@@ -62,13 +62,13 @@ export function AggregateUsageChart({ records, users, isSuperAdmin, grouping, ti
               cursor={{ stroke: 'var(--border-strong)' }}
               formatter={(value, name) => [
                 formatBytes(Number(value)),
-                adminSeries.find((series) => series.owner === name)?.owner ?? 'All users',
+                adminSeries.find((series) => series.owner === name)?.owner ?? title,
               ]} />
             {adminSeries.length > 0 && <Legend verticalAlign="top" align="right" height={32} iconType="plainline" wrapperStyle={{ fontSize: 12, color: 'var(--text-muted)' }} />}
             <Area
               type="monotone"
               dataKey="all"
-              name="All users"
+              name={title}
               stroke="var(--accent)"
               strokeWidth={2}
               fill="url(#usage-all-fill)"

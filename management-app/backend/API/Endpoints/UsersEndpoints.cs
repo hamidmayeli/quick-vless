@@ -29,6 +29,7 @@ public static class UsersEndpoints
             XrayRuntime xray,
             ILogger<Log> logger) =>
         {
+            if (!UserTags.AreValid(req.Tags)) return InvalidTags();
             var user = new User
             {
                 Id = Guid.NewGuid().ToString(),
@@ -39,6 +40,7 @@ public static class UsersEndpoints
                 SingleConnection = req.SingleConnection,
                 Enabled = req.Enabled,
                 CreatedBy = me.GetUsername(),
+                Tags = req.Tags ?? [],
             };
             await repo.AddAsync(user);
             if (!await xray.SyncAsync((user.Id, user.Secret))) return XrayRefused();
@@ -63,6 +65,7 @@ public static class UsersEndpoints
                 return Results.NotFound();
             }
 
+            if (!UserTags.AreValid(req.Tags)) return InvalidTags();
             var updated = await repo.UpdateAsync(id, user =>
             {
                 user.Name = req.Name ?? user.Name;
@@ -70,6 +73,7 @@ public static class UsersEndpoints
                 if (req.HasExpiry) user.Expiry = req.Expiry;
                 user.SingleConnection = req.SingleConnection ?? user.SingleConnection;
                 user.Enabled = req.Enabled ?? user.Enabled;
+                user.Tags = req.Tags ?? user.Tags;
             });
             if (updated is null)
             {
@@ -104,12 +108,18 @@ public static class UsersEndpoints
     /// <summary>The user is saved, but the running Xray doesn't have the change yet. It is sent again later.</summary>
     private static IResult XrayRefused() => Results.StatusCode(StatusCodes.Status500InternalServerError);
 
+    private static IResult InvalidTags() => Results.BadRequest(new
+    {
+        error = $"A user can have at most {UserTags.MaxCount} tags of at most {UserTags.MaxLength} characters.",
+    });
+
     public record CreateUserRequest(
         string Name,
         long? Quota,
         DateOnly? Expiry,
         bool SingleConnection,
-        bool Enabled);
+        bool Enabled,
+        List<string>? Tags = null);
 
     /// <summary>Fields that are left out stay as they are. For quota and expiry, null means "remove it".</summary>
     public sealed class UpdateUserRequest
@@ -120,6 +130,7 @@ public static class UsersEndpoints
         public string? Name { get; init; }
         public bool? SingleConnection { get; init; }
         public bool? Enabled { get; init; }
+        public List<string>? Tags { get; init; }
 
         // Only set when the field is in the request.
         public long? Quota { get => _quota; init { _quota = value; HasQuota = true; } }

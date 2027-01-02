@@ -23,7 +23,8 @@ export type UserColors = Map<string, SeriesStyle>
 
 /**
  * Assigns each user a stable color slot by all-time usage, so the heaviest users get the base hues
- * and a user keeps the same color on every chart regardless of period or selection.
+ * and a user keeps the same color on every chart regardless of period or selection. Pass only the users that are
+ * shown: there aren't enough colors for everyone.
  */
 export function buildUserColors(summaries: { userId: string; name: string; totalBytes: number }[]): UserColors {
   const ranked = [...summaries].sort((a, b) => b.totalBytes - a.totalBytes || a.name.localeCompare(b.name))
@@ -64,10 +65,11 @@ export function formatBytes(value: number) {
 
 export function filterRecordsByPeriod(records: UsageRecord[], period: UsagePeriod, timeZone?: string) {
   const from = period.from ? parseTimeZoneDateTime(period.from, timeZone) : Number.NEGATIVE_INFINITY
-  const to = period.to ? parseTimeZoneDateTime(period.to, timeZone) : Number.POSITIVE_INFINITY
+  // A period is in whole minutes, and the last one is part of it.
+  const end = period.to ? parseTimeZoneDateTime(period.to, timeZone) + 60_000 : Number.POSITIVE_INFINITY
   return records.filter((record) => {
     const timestamp = Date.parse(record.date)
-    return timestamp >= from && timestamp <= to
+    return timestamp >= from && timestamp < end
   })
 }
 

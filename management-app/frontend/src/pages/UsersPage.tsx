@@ -5,9 +5,11 @@ import { useConfirm } from '@/hooks/useConfirm'
 import { useUsage } from '@/hooks/useUsage'
 import type { User } from '@/types'
 import { formatQuota, parseQuota } from '@/services/quota'
+import { addTag, allTags } from '@/services/tags'
 import { ApiError, settingsApi } from '@/services/api'
 import { ShareAccessModal } from '@/components/ShareAccessModal'
 import { Icon } from '@/components/Icon'
+import { TagInput } from '@/components/TagInput'
 import { Notification } from '@/components/Notification'
 import { OutdatedListNotification } from '@/components/OutdatedListNotification'
 import { formatBytes } from '@/components/usageData'
@@ -23,6 +25,7 @@ const EMPTY_FORM: UserForm = {
   expiry: null,
   single_connection: false,
   enabled: true,
+  tags: [],
 }
 
 const QUOTA_PRESETS = ['10GB', '50GB', '100GB']
@@ -89,6 +92,7 @@ function formFor(user: User): UserForm {
     expiry: user.expiry,
     single_connection: user.single_connection,
     enabled: user.enabled,
+    tags: user.tags,
   }
 }
 
@@ -98,7 +102,7 @@ function formFor(user: User): UserForm {
  */
 function changesTo(user: User, form: UserForm, alsoSend: ReadonlySet<string>): Partial<User> {
   const before = formFor(user)
-  const send = (field: keyof UserForm) => form[field] !== before[field] || alsoSend.has(field)
+  const send = (field: keyof UserForm) => JSON.stringify(form[field]) !== JSON.stringify(before[field]) || alsoSend.has(field)
   const changes: Partial<User> = {}
   if (send('name')) changes.name = form.name
   // The form shows a rounded quota.
@@ -106,6 +110,7 @@ function changesTo(user: User, form: UserForm, alsoSend: ReadonlySet<string>): P
   if (send('expiry')) changes.expiry = form.expiry
   if (send('single_connection')) changes.single_connection = form.single_connection
   if (send('enabled')) changes.enabled = form.enabled
+  if (send('tags')) changes.tags = form.tags
   return changes
 }
 
@@ -122,6 +127,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   const [editing, setEditing] = useState<User | null>(null)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<UserForm>(EMPTY_FORM)
+  const [tagDraft, setTagDraft] = useState('')
   // Sent in a save that failed, so the server may have them anyway.
   const maybeSaved = useRef(new Set<string>())
   const [saving, setSaving] = useState(false)
@@ -150,13 +156,17 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     return { total: users.length, active, disabled: users.length - active, expiringSoon, owners }
   }, [users])
 
+  const knownTags = useMemo(() => allTags(users), [users])
+
   const filteredUsers = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return users.filter((user) => {
       if (statusFilter === 'active' && !user.enabled) return false
       if (statusFilter === 'disabled' && user.enabled) return false
       if (!needle) return true
-      return user.name.toLowerCase().includes(needle) || (showOwner && (user.created_by ?? '').toLowerCase().includes(needle))
+      return user.name.toLowerCase().includes(needle)
+        || user.tags.some((tag) => tag.toLowerCase().includes(needle))
+        || (showOwner && (user.created_by ?? '').toLowerCase().includes(needle))
     })
   }, [users, query, statusFilter, showOwner])
 
@@ -193,6 +203,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
   function openCreate() {
     clearActionError()
     setForm(EMPTY_FORM)
+    setTagDraft('')
     setFormError(null)
     setCreating(true)
     setEditing(null)
@@ -203,6 +214,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
     maybeSaved.current = new Set()
     setEditing(user)
     setForm(formFor(user))
+    setTagDraft('')
     setFormError(null)
     setCreating(false)
   }
@@ -226,11 +238,15 @@ export function UsersPage({ showOwner }: UsersPageProps) {
       setFormError('Enter a quota such as 10GB, 500MB, or 1TB.')
       return
     }
+    // A tag that was typed but not added with Enter counts too.
+    const complete = { ...form, tags: addTag(form.tags, tagDraft, knownTags) }
+    setForm(complete)
+    setTagDraft('')
     const sent = maybeSaved.current
-    const changes = editing ? changesTo(editing, form, sent) : {}
+    const changes = editing ? changesTo(editing, complete, sent) : {}
     setSaving(true)
     try {
-      if (creating) await create({ ...form, quota })
+      if (creating) await create({ ...complete, quota })
       else if (editing) await update(editing.id, changes)
       closeForm()
     } catch (e) {
@@ -364,6 +380,14 @@ export function UsersPage({ showOwner }: UsersPageProps) {
                     </button>
                   </div>
                 </div>
+                <div className={ui.formGridFull}>
+                  <TagInput
+                    tags={form.tags}
+                    known={knownTags}
+                    draft={tagDraft}
+                    onChange={(tags, draft) => { setForm({ ...form, tags }); setTagDraft(draft) }}
+                  />
+                </div>
                 <label className={`${ui.switchField} ${ui.formGridFull}`}>
                   <span className={ui.switchText}>
                     Single connection
@@ -442,7 +466,7 @@ export function UsersPage({ showOwner }: UsersPageProps) {
               <input
                 className={ui.input}
                 type="search"
-                placeholder={showOwner ? 'Search users or admins…' : 'Search users…'}
+                placeholder={showOwner ? 'Search users, tags or admins…' : 'Search users or tags…'}
                 aria-label="Search users"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -501,7 +525,14 @@ export function UsersPage({ showOwner }: UsersPageProps) {
                           <td data-label="Name" className={ui.cellCardTitle}>
                             <span className={ui.cellPrimary}>
                               <span className={ui.avatar} aria-hidden="true">{initials(u.name)}</span>
-                              <span>{u.name}</span>
+                              <span className={styles.nameAndTags}>
+                                <span>{u.name}</span>
+                                {u.tags.length > 0 && (
+                                  <span className={styles.tags}>
+                                    {u.tags.map((tag) => <span key={tag} className={ui.badge}>{tag}</span>)}
+                                  </span>
+                                )}
+                              </span>
                             </span>
                           </td>
                           <td data-label="Quota"><QuotaCell quota={u.quota} usedBytes={usedBytesById.get(u.id)} /></td>

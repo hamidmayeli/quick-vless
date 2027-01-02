@@ -9,6 +9,7 @@ import { UserUsageChart } from '@/components/UserUsageChart'
 import { WeeklyComparisonChart } from '@/components/WeeklyComparisonChart'
 import { SectionNav } from '@/components/SectionNav'
 import { Icon } from '@/components/Icon'
+import { allTags, tagKey } from '@/services/tags'
 import { formatDateTimeLocal, getTimeZone, TIMEZONE_OPTIONS, useTimeZone } from '@/settings/timezone'
 import { buildUserColors, filterRecordsByPeriod, formatBytes, type UsageGrouping, type UsagePeriod } from '@/components/usageData'
 import ui from '@/styles/ui.module.css'
@@ -28,6 +29,9 @@ const GROUPING_OPTIONS: { value: UsageGrouping; label: string }[] = [
   { value: 'daily', label: 'Daily' },
 ]
 
+/** Selects users without tags. Not a possible tag. */
+const UNTAGGED = ''
+
 const SECTIONS = {
   overview: { id: 'usage-overview', label: 'Overview' },
   allUsers: { id: 'usage-all-users', label: 'All users' },
@@ -39,8 +43,8 @@ const SECTIONS = {
 const SECTION_LIST = Object.values(SECTIONS)
 
 export function UsagePage() {
-  const { users, loading: usersLoading } = useUsers()
-  const { summaries, loading: usageLoading, error } = useUsage(users)
+  const { users: everyone, loading: usersLoading } = useUsers()
+  const { summaries: everySummary, loading: usageLoading, error } = useUsage(everyone)
   const { isSuperAdmin } = useAuth()
   const [selectedUserIds, setSelectedUserIds] = useState<string[] | null>(null)
   const [grouping, setGrouping] = useState<UsageGrouping>('hourly')
@@ -49,8 +53,33 @@ export function UsagePage() {
   const [timeZoneSetting] = useTimeZone()
   const timeZone = useMemo(() => getTimeZone(timeZoneSetting), [timeZoneSetting])
 
+  const tagOptions = useMemo(() => {
+    const tags = allTags(everyone).map((tag) => ({ key: tagKey(tag), label: tag }))
+    return tags.length > 0 && everyone.some((user) => user.tags.length === 0) ? [...tags, { key: UNTAGGED, label: 'Untagged' }] : tags
+  }, [everyone])
+  const [chosenTags, setChosenTags] = useState<string[]>([])
+  // A tag may be gone after the users were loaded again.
+  const selectedTags = useMemo(
+    () => chosenTags.filter((key) => tagOptions.some((option) => option.key === key)),
+    [chosenTags, tagOptions],
+  )
+  const users = useMemo(() => {
+    if (selectedTags.length === 0) return everyone
+    return everyone.filter((user) => user.tags.length === 0
+      ? selectedTags.includes(UNTAGGED)
+      : user.tags.some((tag) => selectedTags.includes(tagKey(tag))))
+  }, [everyone, selectedTags])
+  const summaries = useMemo(() => {
+    const ids = new Set(users.map((user) => user.id))
+    return everySummary.filter((summary) => ids.has(summary.userId))
+  }, [everySummary, users])
+
   const records = useMemo(() => summaries.flatMap((summary) => summary.records), [summaries])
-  const anchor = useMemo(() => records.reduce((latest, record) => Math.max(latest, Date.parse(record.date)), 0), [records])
+  // From every user, so that the period stays the same whatever tags are selected.
+  const anchor = useMemo(
+    () => everySummary.flatMap((summary) => summary.records).reduce((latest, record) => Math.max(latest, Date.parse(record.date)), 0),
+    [everySummary],
+  )
   const colors = useMemo(() => buildUserColors(summaries), [summaries])
 
   const selectedPreset = PERIOD_PRESETS.find((preset) => preset.value === periodPreset)
@@ -82,6 +111,12 @@ export function UsagePage() {
   const selectPreset = (preset: PeriodPreset) => {
     if (preset === 'custom') setCustomPeriod(period)
     setPeriodPreset(preset)
+  }
+
+  const selectTags = (keys: string[]) => {
+    setChosenTags(keys)
+    // Otherwise users that are hidden now would stay selected.
+    setSelectedUserIds(null)
   }
 
   const periodLabel = selectedPreset ? `Last ${selectedPreset.label}` : 'Custom range'
@@ -174,6 +209,36 @@ export function UsagePage() {
             ))}
           </div>
         </div>
+
+        {tagOptions.length > 0 && (
+          <div className={`${styles.filterGroup} ${styles.filterGroupFull}`}>
+            <span className={styles.filterLabel} id="usage-tags-label">Tags</span>
+            <div className={ui.quickPicks} role="group" aria-labelledby="usage-tags-label">
+              <button
+                type="button"
+                className={`${ui.quickPick} ${selectedTags.length === 0 ? ui.quickPickActive : ''}`}
+                aria-pressed={selectedTags.length === 0}
+                onClick={() => selectTags([])}
+              >
+                All
+              </button>
+              {tagOptions.map(({ key, label }) => {
+                const selected = selectedTags.includes(key)
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`${ui.quickPick} ${selected ? ui.quickPickActive : ''}`}
+                    aria-pressed={selected}
+                    onClick={() => selectTags(selected ? selectedTags.filter((other) => other !== key) : [...selectedTags, key])}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className={ui.stats}>
@@ -190,7 +255,7 @@ export function UsagePage() {
       </div>
 
       <div id={SECTIONS.allUsers.id} role="region" aria-label={SECTIONS.allUsers.label} tabIndex={-1} className={styles.section}>
-        <AggregateUsageChart records={chartRecords} users={users} isSuperAdmin={isSuperAdmin} grouping={grouping} timeZone={timeZone} />
+        <AggregateUsageChart records={chartRecords} users={users} isSuperAdmin={isSuperAdmin} grouping={grouping} timeZone={timeZone} title={selectedTags.length > 0 ? 'Selected users' : 'All users'} />
       </div>
       <div className={styles.reportGrid}>
         <div id={SECTIONS.share.id} role="region" aria-label={SECTIONS.share.label} tabIndex={-1} className={styles.section}>
