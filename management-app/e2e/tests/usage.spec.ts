@@ -131,6 +131,22 @@ test.describe('Usage page', () => {
     })
   })
 
+  test('the newest record counts, also when it is not on a whole minute', async ({ page }) => {
+    const date = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 30_500).toISOString()
+    await page.route('**/api/v1/users', (route) => route.fulfill({
+      json: [{ id: 'alice', name: 'alice', quota: null, expiry: null, single_connection: false, enabled: true, tags: [] }],
+    }))
+    await page.route('**/api/v1/usage', (route) => route.fulfill({
+      json: [{ user_id: 'alice', date, uplink: 0, downlink: 1024 ** 3, total: 1024 ** 3 }],
+    }))
+    await openAs(page, SUPER_ADMIN, '/usage')
+
+    for (const period of ['24 hours', '7 days', '30 days', 'Custom']) {
+      await page.getByRole('button', { name: period, exact: true }).click()
+      await expect(page.locator('main')).toContainText('Total traffic1.00 GB')
+    }
+  })
+
   test('there is no tag filter when nobody has tags', async ({ page }) => {
     await page.route('**/api/v1/users', (route) => route.fulfill({ json: [] }))
     await openAs(page, SUPER_ADMIN, '/usage')
