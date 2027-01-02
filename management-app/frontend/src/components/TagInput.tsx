@@ -34,14 +34,14 @@ export function TagInput({ tags, known, draft, onChange }: TagInputProps) {
           ref={input}
           className={ui.input}
           value={draft}
-          maxLength={MAX_TAG_LENGTH}
           readOnly={full}
           placeholder={full ? `At most ${MAX_TAGS} tags` : 'Type a tag and press Enter'}
           onChange={(event) => {
-            // Not on key press: phones don't report which key it was.
-            const { value } = event.target
-            if (value.endsWith(',')) onChange(addTag(tags, value, known), '')
-            else onChange(tags, value)
+            // A comma ends a tag, typed or in a pasted list. Not on key press: phones don't report which key it was.
+            const finished = event.target.value.split(',')
+            const rest = finished.pop() ?? ''
+            const next = finished.reduce((all, tag) => addTag(all, tag, known), tags)
+            onChange(next, next.length >= MAX_TAGS ? '' : rest.trimStart().slice(0, MAX_TAG_LENGTH))
           }}
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.nativeEvent.isComposing || !draft.trim()) return

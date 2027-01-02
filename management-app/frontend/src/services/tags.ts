@@ -18,7 +18,7 @@ export function allTags(users: User[]): string[] {
 
 /** Adds what was typed, in the spelling that is already in use. */
 export function addTag(tags: string[], typed: string, known: string[]): string[] {
-  const tag = typed.replaceAll(',', ' ').trim()
+  const tag = typed.trim().slice(0, MAX_TAG_LENGTH).trimEnd()
   if (!tag || tags.length >= MAX_TAGS || tags.some((other) => tagKey(other) === tagKey(tag))) return tags
   return [...tags, known.find((other) => tagKey(other) === tagKey(tag)) ?? tag]
 }

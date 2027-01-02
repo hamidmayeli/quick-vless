@@ -330,6 +330,32 @@ test.describe('User management', () => {
     expect(await tagsOf('Bob')).toEqual([])
   })
 
+  test('a pasted list becomes separate tags', async ({ page, request }) => {
+    const headers = authHeader(await apiLogin(request, SUPER_ADMIN))
+    await createUser(request, await apiLogin(request, SUPER_ADMIN), 'Alice')
+    await loginAndNavigate(page)
+    await page.getByRole('button', { name: 'Edit' }).click()
+    const form = page.getByRole('dialog')
+    const input = form.getByLabel('Tags')
+    const longest = 'x'.repeat(30)
+
+    // Like pasting: all at once, and longer than one tag can be.
+    await input.focus()
+    await page.keyboard.insertText('red, green, light blue, dark blue')
+    await expect(form.getByRole('button', { name: /^Remove tag/ })).toHaveText(['red', 'green', 'light blue'])
+    await expect(input).toHaveValue('dark blue')
+    await input.press('Enter')
+    await input.pressSequentially(`${longest}y`)
+    await expect(input).toHaveValue(longest)
+    await input.press(',')
+    await expect(input).toHaveValue('')
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(form).toHaveCount(0)
+
+    const [user] = await (await request.get('/api/v1/users', { headers })).json()
+    expect(user.tags).toEqual(['red', 'green', 'light blue', 'dark blue', longest])
+  })
+
   test('a user has at most 10 tags', async ({ page, request }) => {
     const headers = authHeader(await apiLogin(request, SUPER_ADMIN))
     const tags = Array.from({ length: 9 }, (_, i) => `tag${i}`)
