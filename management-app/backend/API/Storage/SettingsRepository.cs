@@ -35,13 +35,7 @@ public sealed class SettingsRepository(IConfiguration config)
         {
             var settings = await ReadAsync();
             change(settings);
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
-            var tempPath = _path + ".tmp";
-            await using (var stream = File.Create(tempPath))
-            {
-                await JsonSerializer.SerializeAsync(stream, settings, _json);
-            }
-            File.Move(tempPath, _path, overwrite: true);
+            await AtomicFile.WriteAsync(_path, stream => JsonSerializer.SerializeAsync(stream, settings, _json));
         }
         finally
         {

@@ -58,21 +58,53 @@ export function sessionFromAccessToken(token: string): Session | null {
   }
 }
 
-let refreshPromise: Promise<void> | null = null
+const REFRESH_TIMEOUT_MS = 10_000
 
+/** The session can't be renewed anymore: the user has to sign in again. */
+class SessionEndedError extends Error {}
+
+let refreshPromise: Promise<void> | null = null
+let refreshController: AbortController | null = null
+
+/** For signing out. Otherwise a late answer could replace the refresh cookie of whoever signs in next. */
+export function cancelSessionRenewal() {
+  refreshController?.abort()
+}
+
+/** Any error but SessionEndedError is temporary: the session may still be fine, so the next request tries again. */
 async function refreshAccessToken(): Promise<void> {
   const accessToken = localStorage.getItem('access_token')
   const username = accessToken ? sessionFromAccessToken(accessToken)?.username : null
-  if (!username) throw new Error('Unable to refresh session')
+  if (!username) throw new SessionEndedError('Unauthorized')
 
-  const res = await fetch(`${BASE}/auth/refresh`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username }),
-  })
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
-  const tokens = await res.json() as AuthTokens
+  const controller = refreshController = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), REFRESH_TIMEOUT_MS)
+  let res: Response
+  let tokens: AuthTokens | null
+  try {
+    res = await fetch(`${BASE}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username }),
+      signal: controller.signal,
+    })
+    tokens = res.ok ? await res.json() as AuthTokens : null
+  } catch (e) {
+    const timedOut = e instanceof DOMException && e.name === 'TimeoutError'
+    throw new Error(`Could not renew your session: the server ${timedOut ? 'did not answer in time' : 'could not be reached'}.`, { cause: e })
+  } finally {
+    window.clearTimeout(timeout)
+  }
+
+  const current = localStorage.getItem('access_token')
+  if (current !== accessToken) {
+    // Signed out, signed in again, or renewed in another tab while waiting: this answer no longer matters.
+    if (current && sessionFromAccessToken(current)?.username === username) return
+    throw new Error('You signed out before this could finish.')
+  }
+  if (res.status === 401) throw new SessionEndedError('Unauthorized')
+  if (!tokens) throw new Error(`Could not renew your session: the server had a problem (${res.status}).`)
   localStorage.setItem('access_token', tokens.access_token)
 }
 
@@ -82,10 +114,12 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
     refreshPromise ??= refreshAccessToken().finally(() => { refreshPromise = null })
     try {
       await refreshPromise
-    } catch {
-      localStorage.removeItem('access_token')
-      window.location.href = '/login'
-      throw new Error('Unauthorized')
+    } catch (e) {
+      if (e instanceof SessionEndedError) {
+        localStorage.removeItem('access_token')
+        window.location.href = '/login'
+      }
+      throw e
     }
   }
   const res = await fetch(`${BASE}${path}`, { ...init, headers: { ...authHeaders(), ...init?.headers } })
@@ -124,6 +158,11 @@ export const authApi = {
     }),
 }
 
+/** For a delete: what is already gone doesn't have to be deleted. */
+function ignoreNotFound(e: unknown) {
+  if (!(e instanceof ApiError && e.status === 404)) throw e
+}
+
 export const usersApi = {
   list: (): Promise<User[]> => request('/users'),
 
@@ -133,7 +172,7 @@ export const usersApi = {
   update: (id: string, data: Partial<User>): Promise<User> =>
     request(`/users/${id}`, { method: 'PUT', body: JSON.stringify({ id, ...data }) }),
 
-  remove: (id: string): Promise<void> => request(`/users/${id}`, { method: 'DELETE' }),
+  remove: (id: string): Promise<void> => request<void>(`/users/${id}`, { method: 'DELETE' }).catch(ignoreNotFound),
 }
 
 export const adminsApi = {
@@ -143,7 +182,7 @@ export const adminsApi = {
     request('/admins', { method: 'POST', body: JSON.stringify({ username }) }),
 
   remove: (username: string): Promise<void> =>
-    request(`/admins/${encodeURIComponent(username)}`, { method: 'DELETE' }),
+    request<void>(`/admins/${encodeURIComponent(username)}`, { method: 'DELETE' }).catch(ignoreNotFound),
 }
 
 export const xrayApi = {

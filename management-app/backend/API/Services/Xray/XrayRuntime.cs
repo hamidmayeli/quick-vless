@@ -29,6 +29,9 @@ public sealed class XrayRuntime(
     private readonly SemaphoreSlim _lock = new(1, 1);
     private int _activating;
 
+    // Secrets whose latest change Xray hasn't confirmed yet. In memory only: a restart syncs every enabled user.
+    private readonly List<(string UserId, string Secret)> _unconfirmed = [];
+
     // What the applied config contains: the VLESS inbounds users go into, and the matching client template.
     private IReadOnlyList<XrayInboundInfo> _inbounds = [];
     private string? _template;
@@ -62,8 +65,8 @@ public sealed class XrayRuntime(
             else await InitializeLegacyModeLocked();
 
             // Xray may have started before this app; make sure it knows every enabled user.
-            foreach (var user in (await users.GetAllAsync()).Where(u => u.Enabled))
-                await AddToXrayAsync(user);
+            Remember((await users.GetAllAsync()).Where(u => u.Enabled).Select(u => (u.Id, u.Secret)));
+            await SyncXrayLocked();
         }
         finally
         {
@@ -95,26 +98,44 @@ public sealed class XrayRuntime(
         }
     }
 
-    public Task UserAddedAsync(User user) =>
-        ChangeUsersAsync(() => user.Enabled ? AddToXrayAsync(user) : Task.CompletedTask);
-
-    public Task UserRemovedAsync(User user) =>
-        ChangeUsersAsync(() => user.Enabled ? RemoveFromXrayAsync(user.Id, user.Secret) : Task.CompletedTask);
-
-    public Task UserUpdatedAsync(User user, bool wasEnabled) =>
-        ChangeUsersAsync(() => (wasEnabled, user.Enabled) switch
+    /// <summary>
+    /// Call after users.json changed, with the secrets concerned. Gives Xray's config file and the running Xray
+    /// what users.json says now, whatever the change was. Returns false when Xray refused one of these secrets,
+    /// or didn't answer. A stopped Xray is fine: it reads the file when it starts.
+    /// What Xray didn't confirm is sent again by <see cref="RetryAsync"/>.
+    /// </summary>
+    public async Task<bool> SyncAsync(params (string UserId, string Secret)[] changed)
+    {
+        await _lock.WaitAsync();
+        try
         {
-            (false, true) => AddToXrayAsync(user),
-            (true, false) => RemoveFromXrayAsync(user.Id, user.Secret),
-            _ => Task.CompletedTask,
-        });
-
-    public Task SecretRotatedAsync(User user, string oldSecret) =>
-        ChangeUsersAsync(async () =>
+            Remember(changed);
+            // The file first, so a restarting Xray still picks the change up.
+            await RewriteClientsLocked();
+            var refused = await SyncXrayLocked();
+            return !changed.Any(refused.Contains);
+        }
+        finally
         {
-            await RemoveFromXrayAsync(user.Id, oldSecret);
-            await AddToXrayAsync(user);
-        });
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Sends the changes again that didn't reach Xray, or couldn't be written to its config file.</summary>
+    public async Task RetryAsync()
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            if (_unconfirmed.Count == 0) return;
+            await RewriteClientsLocked();
+            await SyncXrayLocked();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
 
     private async Task InitializeProfileModeLocked(CancellationToken ct)
     {
@@ -239,19 +260,36 @@ public sealed class XrayRuntime(
         return new ApplyOutcome(null, hash, structureChanged);
     }
 
-    private async Task ChangeUsersAsync(Func<Task> applyToXray)
+    private void Remember(IEnumerable<(string UserId, string Secret)> changed) =>
+        _unconfirmed.AddRange(changed.Except(_unconfirmed).ToList());
+
+    /// <summary>Returns the secrets that Xray refused or, when it doesn't answer, didn't confirm. Repeating an add or a remove does nothing.</summary>
+    private async Task<HashSet<(string UserId, string Secret)>> SyncXrayLocked()
     {
-        await _lock.WaitAsync();
-        try
+        var refused = new HashSet<(string UserId, string Secret)>();
+        if (_unconfirmed.Count == 0) return refused;
+
+        var enabled = (await users.GetAllAsync()).Where(u => u.Enabled).ToLookup(u => u.Secret);
+        var remaining = new List<(string UserId, string Secret)>();
+        var (available, timedOut) = (true, false);
+        foreach (var entry in _unconfirmed)
         {
-            // The file first, so a restarting Xray still picks the change up.
-            await RewriteClientsLocked();
-            await applyToXray();
+            foreach (var inbound in _inbounds)
+            {
+                // Not worth asking, or waiting, for every user.
+                if (!available) break;
+                var result = enabled[entry.Secret].FirstOrDefault() is { } user
+                    ? await xray.AddUserAsync(user, inbound.Tag, inbound.Flow)
+                    : await xray.RemoveUserAsync(entry.UserId, entry.Secret, inbound.Tag);
+                if (result is XrayResult.Unavailable or XrayResult.TimedOut) available = false;
+                if (result == XrayResult.TimedOut) timedOut = true;
+                if (result == XrayResult.Failed) refused.Add(entry);
+            }
+            if (!available || refused.Contains(entry)) remaining.Add(entry);
         }
-        finally
-        {
-            _lock.Release();
-        }
+        _unconfirmed.Clear();
+        _unconfirmed.AddRange(remaining);
+        return timedOut ? [.. remaining] : refused;
     }
 
     /// <summary>Rewrites the clients of the applied config from users.json. The structure stays the same, so Xray isn't restarted.</summary>
@@ -268,18 +306,6 @@ public sealed class XrayRuntime(
         XrayRuntimeConfigBuilder.InjectClients(config, enabled, options.IsProfileMode ? null : options.LegacyInboundTag);
         await WriteAtomicAsync(path, XrayRuntimeConfigBuilder.Serialize(config));
         logger.LogInformation("Xray config synced with {Count} enabled users.", enabled.Count);
-    }
-
-    private async Task AddToXrayAsync(User user)
-    {
-        foreach (var inbound in _inbounds)
-            await xray.AddUserAsync(user, inbound.Tag, inbound.Flow);
-    }
-
-    private async Task RemoveFromXrayAsync(string userId, string secret)
-    {
-        foreach (var inbound in _inbounds)
-            await xray.RemoveUserAsync(userId, secret, inbound.Tag);
     }
 
     private void LoadAppliedSnapshot()

@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using API.Auth;
 using API.Models;
@@ -257,17 +258,53 @@ public sealed class AuthIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task Refresh_UsedTokenIsRevoked()
+    public async Task Refresh_JustUsedToken_IsStillAccepted()
     {
-        var loginResponse = await TestAuth.PostLoginAsync(_client, "admin", "pass");
-        var refreshToken = TestAuth.RefreshTokenFrom(loginResponse);
-        _client.DefaultRequestHeaders.Add("Cookie", $"refresh_token={refreshToken}");
+        // The browser sends it again when the answer with the new token got lost.
+        await LoginWithRefreshCookieAsync();
 
-        var first = await _client.PostAsJsonAsync("/api/v1/auth/refresh", new { username = "admin" });
-        var second = await _client.PostAsJsonAsync("/api/v1/auth/refresh", new { username = "admin" });
+        var first = await RefreshAsync();
+        var second = await RefreshAsync();
 
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, second.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.NotEqual(TestAuth.RefreshTokenFrom(first), TestAuth.RefreshTokenFrom(second));
+    }
+
+    [Fact]
+    public async Task Refresh_UsedTokenIsRevoked()
+    {
+        await LoginWithRefreshCookieAsync();
+        var first = await RefreshAsync();
+
+        PassTime(TimeSpan.FromSeconds(100));
+        // Using it again doesn't make it last longer.
+        var second = await RefreshAsync();
+        PassTime(TimeSpan.FromSeconds(25));
+        var third = await RefreshAsync();
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, third.StatusCode);
+    }
+
+    private async Task LoginWithRefreshCookieAsync()
+    {
+        var login = await TestAuth.PostLoginAsync(_client, "admin", "pass");
+        _client.DefaultRequestHeaders.Add("Cookie", $"refresh_token={TestAuth.RefreshTokenFrom(login)}");
+    }
+
+    private Task<HttpResponseMessage> RefreshAsync() =>
+        _client.PostAsJsonAsync("/api/v1/auth/refresh", new { username = "admin" });
+
+    /// <summary>Moves every stored expiry back, which to the server is the same as waiting.</summary>
+    private void PassTime(TimeSpan time)
+    {
+        var path = Path.Combine(_factory.DataDir, "admins.json");
+        var admins = JsonNode.Parse(File.ReadAllText(path))!.AsArray();
+        foreach (var token in admins.SelectMany(a => a!["refresh_tokens"]!.AsArray()))
+            token!["expiry"] = token["expiry"]!.GetValue<DateTime>() - time;
+        File.WriteAllText(path, admins.ToJsonString());
     }
 
     [Fact]

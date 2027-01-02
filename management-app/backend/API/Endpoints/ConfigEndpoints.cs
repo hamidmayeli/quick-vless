@@ -38,10 +38,15 @@ public static class ConfigEndpoints
             if (user.SingleConnection)
             {
                 var oldSecret = user.Secret;
-                user.Secret = Guid.NewGuid().ToString();
-                await repo.UpdateAsync(user);
+                user = await repo.UpdateAsync(userId, stored =>
+                {
+                    oldSecret = stored.Secret;
+                    stored.Secret = Guid.NewGuid().ToString();
+                });
+                if (user is null) return Results.NotFound();
                 retiredSecrets.Retire(oldSecret, user.Id);
-                await xray.SecretRotatedAsync(user, oldSecret);
+                // Even when Xray refuses one of them, the user gets the link: it is sent again later.
+                await xray.SyncAsync((user.Id, oldSecret), (user.Id, user.Secret));
                 logger.LogInformation("GET /config/{UserId} — rotated secret for single-connection user {Name}", userId, user.Name);
             }
 

@@ -1,9 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { useAction } from '@/hooks/useAction'
 import { useConfirm } from '@/hooks/useConfirm'
 import { useAdmins } from '@/hooks/useAdmins'
 import { ApiError } from '@/services/api'
 import type { Admin } from '@/types'
 import { Icon } from '@/components/Icon'
+import { Notification } from '@/components/Notification'
+import { OutdatedListNotification } from '@/components/OutdatedListNotification'
 import ui from '@/styles/ui.module.css'
 
 // Mirrors the backend's username rule.
@@ -22,7 +25,8 @@ function initials(name: string) {
 }
 
 export function AdminsPage() {
-  const { admins, loading, error, create, remove } = useAdmins()
+  const { admins, loaded, error, create, remove, retry, retrying, clearError } = useAdmins()
+  const { run, error: actionError, clearError: clearActionError } = useAction(admins)
   const confirm = useConfirm()
   const [creating, setCreating] = useState(false)
   const [username, setUsername] = useState('')
@@ -39,6 +43,7 @@ export function AdminsPage() {
   }, [creating])
 
   function openCreate() {
+    clearActionError()
     setUsername('')
     setFormError(null)
     setCreating(true)
@@ -73,17 +78,23 @@ export function AdminsPage() {
       danger: true,
     })
     if (!confirmed) return
-    await remove(admin.username)
+    await run(`delete ${admin.username}`, () => remove(admin.username), (list) => !list.some((a) => a.username === admin.username))
   }
 
-  if (loading && admins.length === 0) return <p className={ui.state} role="status"><span className={ui.spinner} />Loading admins…</p>
-  if (error) return <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
+  // Once there is a list, it stays on screen, also while it loads again or when that fails.
+  if (!loaded) {
+    return error
+      ? <p className={ui.alertError} role="alert"><Icon name="alertCircle" size={16} /><span className={ui.alertBody}>{error}</span></p>
+      : <p className={ui.state} role="status"><span className={ui.spinner} />Loading admins…</p>
+  }
 
   const hasOtherAdmins = admins.some((a) => a.role !== 'super_admin')
   const pending = admins.filter((a) => a.status !== 'active').length
 
   return (
     <div className={ui.page}>
+      {actionError && <Notification variant="error" message={actionError} onDismiss={clearActionError} durationMs={0} />}
+      {error && <OutdatedListNotification error={error} retrying={retrying} onRetry={retry} onDismiss={clearError} />}
       {creating && (
         <div className={ui.overlay} onClick={() => setCreating(false)} role="presentation">
           <form

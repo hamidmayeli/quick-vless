@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using API.Services;
+using API.Tests.Fakes;
 
 namespace API.Tests.Integration;
 
@@ -117,6 +120,122 @@ public sealed class UsersIntegrationTests : IDisposable
 
         var list = await _client.GetFromJsonAsync<JsonElement[]>("/api/v1/users");
         Assert.DoesNotContain(list!, u => u.GetProperty("id").GetString() == id);
+    }
+
+    [Fact]
+    public async Task UpdateUser_LeavesOutQuotaAndExpiry_KeepsThem()
+    {
+        var id = await CreateLimitedUserAsync();
+
+        // What the Enable and Disable buttons send.
+        var response = await _client.PutAsJsonAsync($"/api/v1/users/{id}", new { enabled = true });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var stored = Assert.Single((await _client.GetFromJsonAsync<JsonElement[]>("/api/v1/users"))!);
+        Assert.True(stored.GetProperty("enabled").GetBoolean());
+        Assert.Equal(10_737_418_240, stored.GetProperty("quota").GetInt64());
+        Assert.Equal("2030-01-01", stored.GetProperty("expiry").GetString());
+    }
+
+    [Fact]
+    public async Task UpdateUser_QuotaAndExpiryNull_RemovesThem()
+    {
+        var id = await CreateLimitedUserAsync();
+
+        // What the edit form sends when both fields are cleared.
+        var response = await _client.PutAsJsonAsync($"/api/v1/users/{id}", new { quota = (long?)null, expiry = (string?)null });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var stored = Assert.Single((await _client.GetFromJsonAsync<JsonElement[]>("/api/v1/users"))!);
+        Assert.Equal(JsonValueKind.Null, stored.GetProperty("quota").ValueKind);
+        Assert.Equal(JsonValueKind.Null, stored.GetProperty("expiry").ValueKind);
+        Assert.Equal("Limited", stored.GetProperty("name").GetString());
+    }
+
+    [Theory]
+    [InlineData(true, "add")]
+    [InlineData(false, "remove")]
+    public async Task UpdateUser_RetryAfterXrayConfigCouldNotBeWritten_StillReachesXray(bool enabled, string operation)
+    {
+        var xray = new FakeXrayClient();
+        using var factory = new CustomWebApplicationFactory { TestServices = s => s.AddSingleton<IXrayClient>(xray) }.WithProfiles("vless-reality");
+        var client = await TestAuth.CreateSuperAdminClientAsync(factory);
+        var user = await TestAuth.CreateUserAsync(client, "Alice", enabled: !enabled);
+        var url = $"/api/v1/users/{user.GetProperty("id").GetString()}";
+        // A folder in the place of the temporary file makes the write fail.
+        var blocked = Path.Combine(factory.RuntimeDir, "config.json.tmp");
+        Directory.CreateDirectory(blocked);
+        xray.Calls.Clear();
+
+        var first = await TryPutAsync();
+        Assert.NotEqual(HttpStatusCode.OK, first);
+        Assert.Empty(xray.Calls);
+        Directory.Delete(blocked);
+
+        Assert.Equal(HttpStatusCode.OK, await TryPutAsync());
+        Assert.NotEmpty(xray.Calls);
+        Assert.All(xray.Calls, call => Assert.Equal((operation, user.GetProperty("secret").GetString()), (call.Op, call.Secret)));
+
+        // The test server passes an unhandled exception on instead of answering 500.
+        async Task<HttpStatusCode> TryPutAsync()
+        {
+            try { return (await client.PutAsJsonAsync(url, new { enabled })).StatusCode; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return HttpStatusCode.InternalServerError; }
+        }
+    }
+
+    [Fact]
+    public async Task DeletedUser_IsNeverLeftInXray()
+    {
+        var xray = new FakeXrayClient();
+        using var factory = new CustomWebApplicationFactory { TestServices = s => s.AddSingleton<IXrayClient>(xray) }.WithProfiles("vless-reality");
+        var client = await TestAuth.CreateSuperAdminClientAsync(factory);
+
+        // Edited, or given a new secret, at the moment they are deleted.
+        for (var i = 0; i < 60; i++)
+        {
+            var user = await TestAuth.CreateUserAsync(client, "Alice", enabled: true);
+            var id = user.GetProperty("id").GetString();
+            await client.PutAsJsonAsync($"/api/v1/users/{id}", new { single_connection = true });
+            await Task.WhenAll(
+                client.PutAsJsonAsync($"/api/v1/users/{id}", new { name = "Renamed" }),
+                client.GetAsync($"/api/v1/config/{id}"),
+                client.DeleteAsync($"/api/v1/users/{id}"));
+        }
+
+        Assert.Empty(xray.Secrets);
+    }
+
+    [Fact]
+    public async Task DeleteUser_AfterAHalfFailedDisable_RemovesThemFromXray()
+    {
+        var xray = new FakeXrayClient();
+        using var factory = new CustomWebApplicationFactory { TestServices = s => s.AddSingleton<IXrayClient>(xray) }.WithProfiles("vless-reality");
+        var client = await TestAuth.CreateSuperAdminClientAsync(factory);
+        var user = await TestAuth.CreateUserAsync(client, "Alice", enabled: true);
+        var url = $"/api/v1/users/{user.GetProperty("id").GetString()}";
+
+        xray.Result = XrayResult.Failed;
+        Assert.Equal(HttpStatusCode.InternalServerError, (await client.PutAsJsonAsync(url, new { enabled = false })).StatusCode);
+        Assert.NotEmpty(xray.Secrets);
+        xray.Result = XrayResult.Done;
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(url)).StatusCode);
+        Assert.Empty(xray.Secrets);
+    }
+
+    private async Task<string> CreateLimitedUserAsync()
+    {
+        var response = await _client.PostAsJsonAsync("/api/v1/users", new
+        {
+            name = "Limited",
+            quota = 10_737_418_240,
+            expiry = "2030-01-01",
+            single_connection = false,
+            enabled = false,
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
     }
 
     [Fact]

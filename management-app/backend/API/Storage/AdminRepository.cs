@@ -13,6 +13,13 @@ public sealed class AdminRepository(IConfiguration config)
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
+
+    /// <summary>
+    /// How long a used refresh token still works. The browser only has the old one when the answer with the
+    /// new one got lost, or when two tabs renew at the same time.
+    /// </summary>
+    private static readonly TimeSpan UsedTokenLifetime = TimeSpan.FromMinutes(2);
+
     private static readonly SemaphoreSlim _lock = new(1, 1);
 
     // Reads take the lock too: every write replaces the file, and Windows refuses to replace an open file.
@@ -71,14 +78,30 @@ public sealed class AdminRepository(IConfiguration config)
             return (admin, true);
         });
 
-    /// <summary>Stores a refresh token, dropping expired ones and <paramref name="revokeToken"/>. Returns false when the admin no longer exists.</summary>
+    /// <summary>
+    /// Stores a refresh token and drops expired ones. <paramref name="revokeToken"/> stops working shortly after
+    /// its first use; using it again doesn't extend that. Returns false when the admin no longer exists.
+    /// </summary>
     public Task<bool> AddRefreshTokenAsync(string username, RefreshTokenEntry entry, string? revokeToken) =>
         MutateAsync(admins =>
         {
             var admin = Find(admins, username);
             if (admin is null) return (false, false);
-            admin.RefreshTokens.RemoveAll(rt => rt.Expiry <= DateTime.UtcNow || rt.Token == revokeToken);
+            var now = DateTime.UtcNow;
+            admin.RefreshTokens.RemoveAll(rt => rt.Expiry <= now);
+            var used = admin.RefreshTokens.Find(rt => rt.Token == revokeToken);
+            if (used is not null && used.Expiry > now + UsedTokenLifetime) used.Expiry = now + UsedTokenLifetime;
             admin.RefreshTokens.Add(entry);
+            return (true, true);
+        });
+
+    /// <summary>Replaces every admin. Those who already exist stay signed in.</summary>
+    public Task ReplaceAllAsync(List<Admin> newAdmins) =>
+        MutateAsync(admins =>
+        {
+            foreach (var admin in newAdmins) admin.RefreshTokens = Find(admins, admin.Username)?.RefreshTokens ?? [];
+            admins.Clear();
+            admins.AddRange(newAdmins);
             return (true, true);
         });
 
@@ -124,17 +147,8 @@ public sealed class AdminRepository(IConfiguration config)
         return await JsonSerializer.DeserializeAsync<List<Admin>>(stream, _json) ?? [];
     }
 
-    // Writes to a temp file and swaps it in, so a crash mid-write never leaves a truncated admins.json.
-    private async Task SaveAllAsync(List<Admin> admins)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var tempPath = _path + ".tmp";
-        await using (var stream = File.Create(tempPath))
-        {
-            await JsonSerializer.SerializeAsync(stream, admins, _json);
-        }
-        File.Move(tempPath, _path, overwrite: true);
-    }
+    private Task SaveAllAsync(List<Admin> admins) =>
+        AtomicFile.WriteAsync(_path, stream => JsonSerializer.SerializeAsync(stream, admins, _json));
 
     private static Admin? Find(List<Admin> admins, string username) =>
         admins.FirstOrDefault(a => IsSameUsername(a.Username, username));

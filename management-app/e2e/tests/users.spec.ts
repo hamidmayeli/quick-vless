@@ -228,6 +228,28 @@ test.describe('User management', () => {
     await expect(page.locator('text=AfterEdit')).toBeVisible()
   })
 
+  test('enabling and disabling a user keeps their quota and expiry', async ({ page, request }) => {
+    const headers = authHeader(await apiLogin(request, SUPER_ADMIN))
+    const limits = { quota: 10_737_418_240, expiry: '2030-01-01' }
+    await request.post('/api/v1/users', { headers, data: { name: 'Limited', ...limits, single_connection: false, enabled: false } })
+    await loginAndNavigate(page)
+
+    await page.getByRole('button', { name: 'Enable', exact: true }).click()
+    await page.getByRole('button', { name: 'Disable', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Enable', exact: true })).toBeVisible()
+    const [user] = await (await request.get('/api/v1/users', { headers })).json()
+    expect(user).toMatchObject({ ...limits, enabled: false })
+
+    // The edit form can still remove them.
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await page.getByRole('button', { name: 'Unlimited' }).click()
+    await page.getByLabel('Expiry date').fill('')
+    await page.getByRole('button', { name: /^save$/i }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    const [edited] = await (await request.get('/api/v1/users', { headers })).json()
+    expect(edited).toMatchObject({ quota: null, expiry: null })
+  })
+
   test('delete user with confirmation removes it from list', async ({ page }) => {
     await loginAndNavigate(page)
 

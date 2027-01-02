@@ -1,37 +1,12 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useCallback } from 'react'
 import { adminsApi } from '@/services/api'
-import type { Admin } from '@/types'
-import { useRefreshOnReconnect } from './useRefreshOnReconnect'
+import { useList } from './useList'
 
 export function useAdmins() {
-  const [admins, setAdmins] = useState<Admin[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const { items: admins, loading, loaded, error, load, change, retry, retrying, clearError } = useList(adminsApi.list, 'Failed to load admins')
 
-  const load = useCallback(async () => {
-    try {
-      const data = await adminsApi.list()
-      setAdmins(data)
-      setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load admins')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  const create = useCallback((username: string) => change(() => adminsApi.create(username)), [change])
+  const remove = useCallback((username: string) => change(() => adminsApi.remove(username)), [change])
 
-  useEffect(() => { void load() }, [load])
-  useRefreshOnReconnect(load)
-
-  const create = useCallback(async (username: string) => {
-    await adminsApi.create(username)
-    await load()
-  }, [load])
-
-  const remove = useCallback(async (username: string) => {
-    await adminsApi.remove(username)
-    await load()
-  }, [load])
-
-  return { admins, loading, error, create, remove, reload: load }
+  return { admins, loading, loaded, error, create, remove, reload: load, retry, retrying, clearError }
 }

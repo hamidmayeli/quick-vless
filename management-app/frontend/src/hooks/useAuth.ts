@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react'
-import { authApi, sessionFromAccessToken } from '@/services/api'
+import { authApi, cancelSessionRenewal, sessionFromAccessToken } from '@/services/api'
 import type { Session } from '@/types'
 
 function storedSession(): Session | null {
@@ -21,6 +21,7 @@ export function useAuth() {
   }, [])
 
   const logout = useCallback(() => {
+    cancelSessionRenewal()
     localStorage.removeItem('access_token')
     setSession(null)
     setIsAuthenticated(false)

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using API.Auth;
 using API.Models;
 using API.Services.Xray;
@@ -40,7 +41,7 @@ public static class UsersEndpoints
                 CreatedBy = me.GetUsername(),
             };
             await repo.AddAsync(user);
-            await xray.UserAddedAsync(user);
+            if (!await xray.SyncAsync((user.Id, user.Secret))) return XrayRefused();
             logger.LogInformation("POST /users — {Admin} created user {Name} id={Id} enabled={Enabled}",
                 user.CreatedBy, user.Name, user.Id, user.Enabled);
             return Results.Created($"/users/{user.Id}", user);
@@ -62,16 +63,22 @@ public static class UsersEndpoints
                 return Results.NotFound();
             }
 
-            var wasEnabled = existing.Enabled;
-            existing.Name = req.Name ?? existing.Name;
-            existing.Quota = req.Quota;
-            existing.Expiry = req.Expiry;
-            existing.SingleConnection = req.SingleConnection ?? existing.SingleConnection;
-            existing.Enabled = req.Enabled ?? existing.Enabled;
-            await repo.UpdateAsync(existing);
-            await xray.UserUpdatedAsync(existing, wasEnabled);
-            logger.LogInformation("PUT /users/{Id} — updated, enabled={Enabled}", id, existing.Enabled);
-            return Results.Ok(existing);
+            var updated = await repo.UpdateAsync(id, user =>
+            {
+                user.Name = req.Name ?? user.Name;
+                if (req.HasQuota) user.Quota = req.Quota;
+                if (req.HasExpiry) user.Expiry = req.Expiry;
+                user.SingleConnection = req.SingleConnection ?? user.SingleConnection;
+                user.Enabled = req.Enabled ?? user.Enabled;
+            });
+            if (updated is null)
+            {
+                logger.LogWarning("PUT /users/{Id} — deleted meanwhile", id);
+                return Results.NotFound();
+            }
+            if (!await xray.SyncAsync((updated.Id, updated.Secret))) return XrayRefused();
+            logger.LogInformation("PUT /users/{Id} — updated, enabled={Enabled}", id, updated.Enabled);
+            return Results.Ok(updated);
         });
 
         group.MapDelete("/{id}", async (
@@ -82,18 +89,20 @@ public static class UsersEndpoints
             ILogger<Log> logger) =>
         {
             logger.LogDebug("DELETE /users/{Id}", id);
-            var user = await repo.GetByIdAsync(id);
-            if (user is null || !me.CanSee(user))
+            var user = await repo.DeleteAsync(id, me.CanSee);
+            if (user is null)
             {
                 logger.LogWarning("DELETE /users/{Id} — not found", id);
                 return Results.NotFound();
             }
-            await repo.DeleteAsync(id);
-            await xray.UserRemovedAsync(user);
+            if (!await xray.SyncAsync((user.Id, user.Secret))) return XrayRefused();
             logger.LogInformation("DELETE /users/{Id} — deleted {Name}", id, user.Name);
             return Results.NoContent();
         });
     }
+
+    /// <summary>The user is saved, but the running Xray doesn't have the change yet. It is sent again later.</summary>
+    private static IResult XrayRefused() => Results.StatusCode(StatusCodes.Status500InternalServerError);
 
     public record CreateUserRequest(
         string Name,
@@ -102,10 +111,21 @@ public static class UsersEndpoints
         bool SingleConnection,
         bool Enabled);
 
-    public record UpdateUserRequest(
-        string? Name,
-        long? Quota,
-        DateOnly? Expiry,
-        bool? SingleConnection,
-        bool? Enabled);
+    /// <summary>Fields that are left out stay as they are. For quota and expiry, null means "remove it".</summary>
+    public sealed class UpdateUserRequest
+    {
+        private readonly long? _quota;
+        private readonly DateOnly? _expiry;
+
+        public string? Name { get; init; }
+        public bool? SingleConnection { get; init; }
+        public bool? Enabled { get; init; }
+
+        // Only set when the field is in the request.
+        public long? Quota { get => _quota; init { _quota = value; HasQuota = true; } }
+        public DateOnly? Expiry { get => _expiry; init { _expiry = value; HasExpiry = true; } }
+
+        [JsonIgnore] public bool HasQuota { get; private init; }
+        [JsonIgnore] public bool HasExpiry { get; private init; }
+    }
 }
