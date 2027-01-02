@@ -16,6 +16,7 @@ module.exports = function() {
       {
         "id": "user-1",
         "name": "Alice",
+        "tags": ["VIP", "family"],
         "quota": 53687091200,
         "expiry": "2027-06-01",
         "single_connection": false,
@@ -25,6 +26,7 @@ module.exports = function() {
       {
         "id": "user-2",
         "name": "Bob",
+        "tags": ["work"],
         "quota": null,
         "expiry": null,
         "single_connection": true,
@@ -34,6 +36,7 @@ module.exports = function() {
       {
         "id": "user-3",
         "name": "Carol",
+        "tags": [],
         "quota": 10737418240,
         "expiry": "2026-12-31",
         "single_connection": false,
